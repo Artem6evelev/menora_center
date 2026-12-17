@@ -12,6 +12,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // 1. СТАТИЧЕСКИЕ СТРАНИЦЫ
   // Это основные разделы сайта, они имеют самый высокий приоритет
   const staticRoutes: MetadataRoute.Sitemap = [
+    { url: `${baseUrl}/kids`, changeFrequency: "weekly", priority: 0.8 },
     {
       url: `${baseUrl}`,
       lastModified: new Date(),

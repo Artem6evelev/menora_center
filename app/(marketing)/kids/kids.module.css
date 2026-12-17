@@ -1,0 +1,36 @@
+.page {
+  isolation: isolate;
+  overflow-wrap: anywhere;
+}
+.page :is(button, a):focus-visible {
+  outline: 3px solid #e99a00;
+  outline-offset: 3px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .page *,
+  .page *::before,
+  .page *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  .page :is(button, a):not([aria-current]):hover,
+  .page :is(button, a) :is(span, svg, div),
+  .page img {
+    scale: none !important;
+    translate: none !important;
+  }
+  .page :is(button, a, article):hover,
+  .page :is(button, article):hover :is(img, span),
+  .page :is(button, article):hover svg,
+  .page :is(div):hover > :is(img, div[class*="group-hover"]) {
+    transform: none !important;
+  }
+}
+@media (scripting: none) {
+  .page [id="other-programs"] > div {
+    display: block;
+  }
+  .page [aria-controls="other-programs"] {
+    display: none;
+  }
+}

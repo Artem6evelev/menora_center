@@ -11,7 +11,9 @@ const isProtectedRoute = createRouteMatcher(["/admin(.*)", "/dashboard(.*)"]);
 
 const websiteMiddleware = clerkMiddleware(async (auth, req) => {
   if (isProtectedRoute(req)) await auth.protect();
-  const response = NextResponse.next();
+  const requestHeaders = new Headers(req.headers);
+  requestHeaders.set("x-menora-path", req.nextUrl.pathname);
+  const response = NextResponse.next({ request: { headers: requestHeaders } });
   if (
     isProtectedRoute(req) ||
     req.nextUrl.pathname === "/register" ||
@@ -30,6 +32,11 @@ export default function middleware(
   event: NextFetchEvent,
 ) {
   const path = request.nextUrl.pathname;
+  if (path === "/kids" && request.nextUrl.searchParams.has("lang")) {
+    const url = request.nextUrl.clone();
+    url.searchParams.delete("lang");
+    return NextResponse.redirect(url);
+  }
   if (
     path === "/miniapp" ||
     path.startsWith("/miniapp/") ||

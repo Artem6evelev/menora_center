@@ -1,76 +1,41 @@
-import { Metadata } from "next";
+import type { Metadata } from "next";
+import { childhood } from "@/lib/kids/childhood";
 import KidsProgramsClient from "./KidsProgramsClient";
 
-// Метаданные для Google, Яндекса и соцсетей
+const c = childhood("ru");
+const title = c.title + " | Menorah Kids";
+const description = c.subtitle + " " + c.schedule + " " + c.price;
+
 export const metadata: Metadata = {
-  title: "Menorah Kids | Еврейский детский центр и программы развития",
-  description:
-    "Развивающие программы, творческие мастерские, изучение иврита и Торы, а также бережные занятия для нейроотличных детей. Запишитесь на пробное занятие!",
-  keywords: [
-    "еврейский детский центр",
-    "кружки для детей",
-    "нейроотличные дети",
-    "разговорный клуб иврита",
-    "изучение традиций",
-    "Menorah Kids",
-    "творческие мастерские для детей",
-    "детский центр развития",
-  ].join(", "),
+  title,
+  description,
+  alternates: { canonical: "/kids" },
   openGraph: {
-    title: "Детские программы в Menorah Kids",
-    description:
-      "Развивающие программы для детей от 3 до 17 лет в комфортной и безопасной среде.",
+    title,
+    description,
+    siteName: "Menorah Center",
     type: "website",
+    url: "/kids",
     locale: "ru_RU",
-    siteName: "Menorah Kids",
-    images: [
-      {
-        url: "/kids/kids1.webp", // Берем готовую фотографию из public/kids
-        width: 1200,
-        height: 630,
-        alt: "Счастливые дети на занятиях в Menorah Kids",
-      },
-    ],
-  },
-  alternates: {
-    canonical: "/kids", // Относительный путь, если настроен metadataBase
+    images: [{ url: "/kids/kids1.webp", alt: c.title }],
   },
 };
 
-export default function KidsProgramsPage() {
+export default function KidsPage() {
+  const schema = {
+    "@context": "https://schema.org",
+    "@type": "EducationalOrganization",
+    name: "Menorah Kids",
+    description: "Еврейский детский центр и программы развития",
+    image: "/kids/kids1.webp",
+    offers: [{ "@type": "Offer", name: c.title, description }],
+  };
   return (
     <>
-      {/* Микроразметка Schema.org для поисковых систем */}
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{
-          __html: JSON.stringify({
-            "@context": "https://schema.org",
-            "@type": "EducationalOrganization",
-            name: "Menorah Kids",
-            description: "Еврейский детский центр и программы развития",
-            image: "/kids/kids1.webp", // Добавлено изображение для сниппета
-            offers: [
-              {
-                "@type": "Offer",
-                category: "Educational programs for children",
-                name: "Программы для детей с нейроотличиями",
-              },
-              {
-                "@type": "Offer",
-                category: "Language Club",
-                name: "Разговорный клуб иврита",
-              },
-              {
-                "@type": "Offer",
-                category: "Arts and Crafts",
-                name: "Творческие мастерские",
-              },
-            ],
-          }),
-        }}
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(schema) }}
       />
-      {/* Рендеринг клиентского компонента с UI */}
       <KidsProgramsClient />
     </>
   );

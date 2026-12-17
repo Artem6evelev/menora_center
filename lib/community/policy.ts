@@ -56,5 +56,6 @@ export function registrationUrl(returnTo: unknown = "/dashboard") {
 }
 export function eventReturnTo(value: unknown) {
   const safe = safeReturnTo(value, "/dashboard/events");
+  if (safe === "/dashboard/kids") return safe;
   return /^\/events\/[A-Za-z0-9_-]+$/.test(safe) ? safe : "/dashboard/events";
 }

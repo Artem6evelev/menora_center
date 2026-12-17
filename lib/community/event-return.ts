@@ -6,7 +6,7 @@ import { and, eq } from 'drizzle-orm';
 import { eventReturnTo } from './policy';
 export async function eventDestination(value: unknown, connection: any = db) {
   const target = eventReturnTo(value);
-  if (target === '/dashboard/events') return target;
+  if (target === '/dashboard/events' || target === '/dashboard/kids') return target;
   const [event] = await connection.select({ id: events.id, status: events.status, closed: events.isRegistrationClosed }).from(events).where(and(eq(events.id, target.slice('/events/'.length)), publicEventCondition()));
   return event?.status === 'planned' && !event.closed ? target : '/dashboard/events?notice=event-unavailable';
 }

@@ -5,7 +5,9 @@ import { saveOwnChildren } from "@/actions/community-children";
 import GiyurStageForm from "@/components/community/giyur-stage-form";
 import Link from "next/link";
 import { communityAccess, isStaff } from "@/lib/community/policy";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { takeProgram } from "@/lib/kids/program-selection";
+import { childhoodTitle } from "@/lib/kids/childhood";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Baby,
@@ -42,6 +44,20 @@ export default function KidsDashboardClient({
 }) {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<"family" | "programs">("family");
+  const [selection, setSelection] = useState<ReturnType<typeof takeProgram>>(null);
+
+  useEffect(() => {
+    const intent = takeProgram();
+    if (intent) {
+      setSelection(intent);
+      setActiveTab("programs");
+    }
+  }, []);
+  const selectedCard = useCallback((card: HTMLDivElement | null) => {
+    if (!card) return;
+    card.focus({ preventScroll: true });
+    card.scrollIntoView({ block: "center", behavior: "instant" });
+  }, []);
 
   const [spouseName, setSpouseName] = useState(user?.spouseName || "");
 
@@ -340,6 +356,7 @@ export default function KidsDashboardClient({
             >
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 md:gap-8">
                 {programs.map((program, idx) => {
+                  const chosen = selection?.programTitle === program.title;
                   const isEnrolled = applications.some(
                     (app) => app.programTitle === program.title,
                   );
@@ -347,10 +364,15 @@ export default function KidsDashboardClient({
                   return (
                     <motion.div
                       key={program.title}
+                      ref={chosen ? selectedCard : undefined}
+                      tabIndex={chosen ? -1 : undefined}
+                      data-program-title={program.title}
+                      data-selected={chosen || undefined}
+                      aria-label={chosen ? program.title : undefined}
                       initial={{ opacity: 0, scale: 0.95 }}
                       animate={{ opacity: 1, scale: 1 }}
                       transition={{ delay: idx * 0.05 }}
-                      className="bg-white/80 dark:bg-neutral-900/80 backdrop-blur-xl p-8 rounded-[32px] border border-neutral-200/50 dark:border-neutral-800/50 shadow-sm flex flex-col h-full hover:shadow-xl hover:-translate-y-1 transition-all duration-300 group"
+                      className="data-[selected=true]:ring-2 data-[selected=true]:ring-amber-400 bg-white/80 dark:bg-neutral-900/80 backdrop-blur-xl p-8 rounded-[32px] border border-neutral-200/50 dark:border-neutral-800/50 shadow-sm flex flex-col h-full hover:shadow-xl hover:-translate-y-1 transition-all duration-300 group"
                     >
                       <div className="flex justify-between items-start mb-6">
                         <div
@@ -370,6 +392,9 @@ export default function KidsDashboardClient({
                         {program.title}
                       </h3>
 
+                      <p className="text-sm text-neutral-600 dark:text-neutral-300">
+                        {program.title === childhoodTitle ? program.desc : "Предварительная запись"}
+                      </p>
                       <div className="mt-auto pt-8">
                         {isEnrolled ? (
                           <div className="w-full py-4 bg-green-50 dark:bg-green-500/10 text-green-600 rounded-2xl font-black text-xs uppercase tracking-widest text-center border border-green-200 dark:border-green-500/20 shadow-sm flex items-center justify-center gap-2">

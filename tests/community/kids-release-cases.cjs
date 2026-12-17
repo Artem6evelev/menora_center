@@ -17,8 +17,8 @@ module.exports=async({test,source,pg,login,get,post,request,cookieJar,setActor})
  const count=async(userId,programTitle)=>+(await pg.query('select count(*)::int n from kids_applications where user_id=$1 and program_title=$2',[userId,programTitle])).rows[0].n;
  const body=(who,programTitle=title)=>({programTitle,childIds:[people[who].children[0].id]});
  await test('Kids requires a Telegram session even with a Clerk actor; no profile data before auth',async()=>{cookieJar.clear();setActor(people.mom.id);await get(kids,'',401);await post(apply,body('mom'),401);setActor(null);});
- await test('Kids GET returns eight canonical programs, own children/permissions/applications and no parent contacts',async()=>{
-  await login(people.mom.tg);const data=await get(kids);assert.equal(data.programs.length,8);assert.equal(JSON.stringify(data.programs),JSON.stringify(programs));
+ await test('Kids GET returns nine canonical programs, own children/permissions/applications and no parent contacts',async()=>{
+  await login(people.mom.tg);const data=await get(kids);assert.equal(data.programs.length,9);assert.equal(title,"Еврейское детство");assert.equal(JSON.stringify(data.programs),JSON.stringify(programs));
   assert.ok(data.programs.some(p=>p.title==='Совместные праздники и встречи'));assert.deepEqual(data.children.map(c=>c.id),people.mom.children.map(c=>c.id));assert.equal(data.permissions.canManageChildren,true);assert.equal(data.permissions.canRegisterChildren,true);
   for(const field of ['email','phone','userId','parentId','parentFirstName','role','jewishStatus'])assert.ok(!Object.hasOwn(data,field));
   assert.ok(!JSON.stringify(data).includes(people.other.children[0].id));

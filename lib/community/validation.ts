@@ -11,7 +11,7 @@ export const childInput = z.object({
   gender: z.enum(["male", "female"]).nullable().optional(),
   draftId: z.string().uuid().optional(),
 }).strict();
-const returnTo = z.string().max(500).regex(/^\/(?:events\/[A-Za-z0-9_-]+|dashboard\/events)$/).optional();
+const returnTo = z.string().max(500).regex(/^\/(?:events\/[A-Za-z0-9_-]+|dashboard\/(?:events|kids))$/).optional();
 export const filterInput = z.object({
   affiliation: z.enum(AFFILIATIONS), gender: z.enum(["male", "female"]).optional(), returnTo,
   expectedRevision: z.number().int().nonnegative(),

@@ -1,3 +1,4 @@
+import { dashboardRegistrationUrl } from "@/lib/community/server";
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
@@ -21,7 +22,7 @@ export default async function DashboardLayout({
 
   // 🛑 БЛОКИРАТОР ДЛЯ НОВЫХ ПОЛЬЗОВАТЕЛЕЙ (ОНБОРДИНГ)
   if (!user || user.identityDisabledAt || (isStaff(user) && !hasFilterProfile(user)) || (!user.isProfileComplete && !(hasFilterProfile(user) && user.affiliation === "none"))) {
-    redirect("/register");
+    redirect(await dashboardRegistrationUrl());
   }
 
 

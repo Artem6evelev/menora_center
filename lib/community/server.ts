@@ -1,5 +1,6 @@
 import { CommunityError } from "./errors";
 import "server-only";
+import { headers } from "next/headers";
 import { auth } from "@clerk/nextjs/server";
 import { db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
@@ -30,14 +31,19 @@ export async function requirePrivateScope(targetId: string) {
   if (profile.id !== targetId && !isStaff(profile)) throw new CommunityError("Нет доступа к чужим данным");
   return profile;
 }
+export async function dashboardRegistrationUrl() {
+  return (await headers()).get("x-menora-path") === "/dashboard/kids"
+    ? "/register?returnTo=%2Fdashboard%2Fkids"
+    : "/register";
+}
 /** Guard each RSC page as well as its layout: child pages may execute in parallel. */
 export async function requireDashboardFilter() {
   const profile = await currentCommunityUser();
-  if (!profile) redirect("/register");
+  if (!profile) redirect(await dashboardRegistrationUrl());
   // Religious eligibility is checked at restricted actions, not at the door of
   // a privately authenticated ordinary profile. Staff still need the current filter.
-  if (isStaff(profile) && !hasFilterProfile(profile)) redirect("/register");
-  if (!profile.isProfileComplete && !(hasFilterProfile(profile) && profile.affiliation === "none")) redirect("/register");
+  if (isStaff(profile) && !hasFilterProfile(profile)) redirect(await dashboardRegistrationUrl());
+  if (!profile.isProfileComplete && !(hasFilterProfile(profile) && profile.affiliation === "none")) redirect(await dashboardRegistrationUrl());
   return profile;
 }
 export async function canReadEvents() {

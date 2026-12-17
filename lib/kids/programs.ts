@@ -1,5 +1,9 @@
 /** Canonical public Menorah Kids catalog, shared by website and Mini App. */
+import { childhood } from "./childhood";
+const weekly=childhood("ru");
 export const kidsPrograms = [
+    {title:weekly.title,age:weekly.age,icon:"Star",color:"text-amber-500",bg:"bg-amber-500/10",glowBg:"bg-amber-500",
+      border:"hover:border-amber-400",desc:[weekly.intro,weekly.time,weekly.price,weekly.limited].join(" "),fullDesc:[...weekly.cards,weekly.inclusive,weekly.about].join(" ")},
     {
       title: "Занятия по еврейской традиции и изучению Торы",
       age: "4-12 лет",
