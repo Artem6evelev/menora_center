@@ -11,7 +11,7 @@ module.exports = async ({ test, source, db, pg, login, get, post, setActor }) =>
   const website = source('actions/event.ts');
   const owner = await login(898001);
   const children = [1, 2].map(n => ({ id: `parity-child-${n}`, parentId: owner.id, name: `Synthetic parity child ${n}`, dateOfBirth: '2020-01-01', gender: 'female' }));
-  await pg.query("update users set first_name='Parity',spouse_name='Synthetic spouse',is_profile_complete=true,filter_version=2,filter_completed_at=now(),affiliation='maternal',gender='female',has_children=true,children_data=$2 where id=$1", [owner.id, children]);
+  await pg.query("update users set first_name='Parity',last_name='Synthetic',date_of_birth='1990-01-01',phone='+972500000000',marital_status='married',city='City',agreed_to_privacy=true,spouse_name='Synthetic spouse',is_profile_complete=true,filter_version=2,filter_completed_at=now(),affiliation='maternal',gender='female',has_children=true,children_data=$2 where id=$1", [owner.id, children]);
   const user = async () => (await db.select().from(schema.users).where(eq(schema.users.id, owner.id)))[0];
   let sequence = 0;
   async function event(free = false) {
@@ -80,18 +80,19 @@ module.exports = async ({ test, source, db, pg, login, get, post, setActor }) =>
     for (const [gender, affiliation, stage] of [['male', 'maternal', null], ['male', 'giyur', 'completed'], ['female', 'giyur', null], ['female', 'giyur', 'advanced']]) {
       await pg.query('update users set gender=$2,affiliation=$3,giyur_stage=$4 where id=$1', [owner.id, gender, affiliation, stage]);
       const detail = await get(route, '?id=' + id); assert.equal(detail.children.length, 0); assert.equal(detail.canRegisterChildren, false);
-      for (const action of ['quote', 'register']) for(const self of [true,false]) await post(route, { action, eventId: id, self, childIds: [children[0].id] }, 409);
-      assert.equal((await post(route, { action: 'quote', eventId: id })).quote.adults, 1);
+      for (const action of ['quote', 'register']) for(const self of [true,false]) await post(route, { action, eventId: id, self, childIds: [children[0].id] }, affiliation==='giyur' && !stage ? 403 : 409);
+      if(affiliation==='giyur' && !stage) await post(route, { action:'quote',eventId:id },403);
+      else assert.equal((await post(route, { action: 'quote', eventId: id })).quote.adults, 1);
     }
     await pg.query("update users set gender='female',affiliation='giyur',giyur_stage='completed' where id=$1", [owner.id]);
     assert.equal((await post(route, { action: 'quote', eventId: id, childIds: [children[0].id] })).quote.children, 1);
     await pg.query("update users set affiliation='maternal',giyur_stage=null where id=$1", [owner.id]);
   });
   await test('participant spouse selection without a saved spouse is denied by canonical preparation', async () => {
-    const id = await event(); await pg.query('update users set spouse_name=null where id=$1', [owner.id]);
+    const id = await event(); await pg.query("update users set spouse_name=null,marital_status='single' where id=$1", [owner.id]);
     for (const action of ['quote', 'register']) await post(route, { action, eventId: id, spouse: true }, 409);
     assert.equal((await get(route, '?id=' + id)).spouseName, null);
-    await pg.query("update users set spouse_name='Synthetic spouse' where id=$1", [owner.id]);
+    await pg.query("update users set spouse_name='Synthetic spouse',marital_status='married' where id=$1", [owner.id]);
   });
   await test('participant strict schema bounds extra adults and spouse without coercion', async () => {
     const id = await event();

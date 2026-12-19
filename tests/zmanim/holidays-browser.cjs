@@ -5,7 +5,7 @@ const fs = require("node:fs"),
   assert = require("node:assert/strict");
 const {
   chromium,
-} = require("/tmp/menora-zmanim-browser-runtime/node_modules/playwright");
+} = require("playwright");
 const {
   holidayCalendarForDate,
 } = require("../../lib/zmanim/holiday-calendar.ts");

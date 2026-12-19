@@ -1,5 +1,6 @@
 "use client";
 
+import NextImage from "next/image";
 import { Edit2, Trash2, Clock, Banknote } from "lucide-react";
 import { useServiceStore } from "@/store/useServiceStore";
 import { deleteService } from "@/actions/service";
@@ -21,7 +22,7 @@ export default function ServiceCard({ item, onEdit, isAdmin }: any) {
   return (
     <div className="group relative rounded-3xl overflow-hidden aspect-[3/4] bg-gray-100 shadow-sm transition-all hover:shadow-lg border border-gray-100">
       {/* Изображение */}
-      <img
+      <NextImage unoptimized width={960} height={540}
         src={serviceImageUrl}
         alt={service.title}
         className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"

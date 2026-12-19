@@ -1,189 +1,602 @@
-// components/dashboard/authors/admin-authors-client.tsx
 "use client";
 
 import { useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import {
-  UserRound,
-  Trash2,
-  Loader2,
-  Newspaper,
-  Youtube,
-  ExternalLink,
-  ShieldAlert,
-  Link as LinkIcon,
-} from "lucide-react";
-import { deleteAuthorProfile } from "@/actions/authors.actions";
 import Link from "next/link";
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  Eye,
+  EyeOff,
+  Pencil,
+  Plus,
+  Trash2,
+  Video,
+} from "lucide-react";
+import {
+  deleteAuthorProfile,
+  saveAuthor,
+  type getAdminAuthorsList,
+  type authorCandidates,
+} from "@/actions/authors.actions";
+import { safeLink, authorInput } from "@/lib/media";
+import { translate, type Locale } from "@/lib/locale";
+import {
+  Avatar,
+  ImageField,
+  LibrarySearch,
+  box,
+  panel,
+  primary,
+  secondary,
+  danger,
+  muted,
+  label,
+  root,
+  editor,
+  footer,
+  useMediaAction,
+} from "../media-ui";
 
-export default function AdminAuthorsClient({ authors }: { authors: any[] }) {
-  const [deletingId, setDeletingId] = useState<string | null>(null);
+type Row = Awaited<ReturnType<typeof getAdminAuthorsList>>[number];
+type Props = {
+  authors: Row[];
+  people: Awaited<ReturnType<typeof authorCandidates>>;
+  lang: Locale;
+};
 
-  const handleDelete = async (userId: string, name: string) => {
-    if (
-      !window.confirm(
-        `Вы уверены, что хотите удалить профиль лектора ${name}? Его опубликованные статьи и видео останутся на сайте, но сам профиль спикера будет удален.`,
-      )
-    ) {
-      return;
-    }
+function name(row: Row) {
+  return (
+    row.profile.displayName ||
+    [row.first, row.last].filter(Boolean).join(" ") ||
+    row.profile.slug
+  );
+}
 
-    setDeletingId(userId);
-    await deleteAuthorProfile(userId);
-    setDeletingId(null);
+function lessonsUrl(slug: string, lang: Locale) {
+  return (
+    "/dashboard/videos?" +
+    new URLSearchParams({ author: slug, lang }).toString()
+  );
+}
+
+export default function AdminAuthorsClient({ authors, people, lang }: Props) {
+  const action = useMediaAction(lang);
+  const { t, status, clear } = action;
+  const owners = new Set(authors.map((a) => a.profile.userId));
+  const [query, setQuery] = useState("");
+  const [editing, setEditing] = useState<Row | null>();
+  const [recent, setRecent] = useState("");
+  const list = authors
+    .filter((row) =>
+      (name(row) + " " + row.profile.slug)
+        .toLowerCase()
+        .includes(query.trim().toLowerCase()),
+    )
+    .sort(
+      (a, b) =>
+        Number(b.profile.id === recent) - Number(a.profile.id === recent),
+    );
+  const open = (row?: Row) => {
+    setEditing(row ?? null);
+    clear();
+    window.scrollTo({ top: 0, behavior: "instant" });
   };
 
   return (
-    <div className="max-w-7xl mx-auto w-full pb-12">
-      <div className="mb-10">
-        <h1 className="text-4xl font-black text-neutral-900 dark:text-white tracking-tighter">
-          Управление{" "}
-          <span className="text-transparent bg-clip-text bg-gradient-to-r from-amber-500 to-orange-500">
-            Лекторами
-          </span>
-        </h1>
-        <p className="text-neutral-500 dark:text-neutral-400 font-medium mt-2">
-          Здесь вы можете просматривать всех назначенных спикеров, их статистику
-          контента и удалять их публичные профили.
-        </p>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6">
-        <AnimatePresence>
-          {authors.length === 0 ? (
-            <motion.div className="col-span-full text-center py-24 bg-white dark:bg-neutral-900/50 rounded-[32px] border border-neutral-200 dark:border-neutral-800 border-dashed">
-              <ShieldAlert
-                className="mx-auto text-neutral-400 mb-4"
-                size={48}
-              />
-              <p className="text-lg font-bold text-neutral-500">
-                Пока нет ни одного спикера.
-              </p>
-              <p className="text-sm text-neutral-400 mt-2">
-                Назначьте лектора в разделе &quot;База людей&quot;.
-              </p>
-            </motion.div>
-          ) : (
-            authors.map((profile) => (
-              <motion.div
-                key={profile.id}
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.95 }}
-                className="bg-white dark:bg-neutral-900 rounded-3xl p-6 border border-neutral-200/50 dark:border-neutral-800 shadow-sm flex flex-col group hover:shadow-xl hover:border-amber-500/30 transition-all duration-300 relative overflow-hidden"
-              >
-                <div className="flex items-start gap-4 mb-6">
-                  <div className="w-16 h-16 rounded-full overflow-hidden bg-neutral-100 dark:bg-neutral-800 shrink-0 border border-neutral-200 dark:border-neutral-700">
-                    {profile.user?.imageUrl ? (
-                      <img
-                        src={profile.user.imageUrl}
-                        alt={profile.user.firstName}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <UserRound className="w-full h-full p-4 text-neutral-400" />
-                    )}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <h3 className="text-lg font-black text-neutral-900 dark:text-white truncate">
-                      {profile.user?.firstName} {profile.user?.lastName}
-                    </h3>
-                    <p className="text-xs font-bold text-neutral-400 mb-2 truncate">
-                      @{profile.slug}
-                    </p>
-
-                    <div
-                      className={
-                        profile.isActive ? "text-green-500" : "text-neutral-400"
-                      }
-                    >
-                      <span className="text-[10px] font-black uppercase tracking-widest bg-current/10 px-2 py-1 rounded-full">
-                        {profile.isActive ? "Профиль активен" : "Профиль скрыт"}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="mb-6 flex-1">
-                  <p className="text-sm text-neutral-600 dark:text-neutral-400 line-clamp-2 mb-4">
-                    {profile.shortBio || "Биография не заполнена..."}
-                  </p>
-
-                  <div className="flex items-center gap-2">
-                    {profile.telegramUrl && (
-                      <LinkIcon size={14} className="text-[#229ED9]" />
-                    )}
-                    {profile.youtubeUrl && (
-                      <Youtube size={14} className="text-red-500" />
-                    )}
-                    {profile.websiteUrl && (
-                      <ExternalLink size={14} className="text-neutral-400" />
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 p-3 bg-neutral-50 dark:bg-neutral-950 rounded-2xl border border-neutral-200/60 dark:border-neutral-800/60 mb-4">
-                  <div className="flex items-center gap-2">
-                    <div className="w-8 h-8 rounded-full bg-amber-500/10 text-amber-500 flex items-center justify-center">
-                      <Newspaper size={14} />
-                    </div>
-                    <div>
-                      <p className="text-[10px] font-black uppercase text-neutral-400 tracking-widest">
-                        Статьи
-                      </p>
-                      <p className="text-sm font-bold leading-none">
-                        {profile.articlesCount}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="w-px h-8 bg-neutral-200 dark:bg-neutral-800" />
-                  <div className="flex items-center gap-2">
-                    <div className="w-8 h-8 rounded-full bg-red-500/10 text-red-500 flex items-center justify-center">
-                      <Youtube size={14} />
-                    </div>
-                    <div>
-                      <p className="text-[10px] font-black uppercase text-neutral-400 tracking-widest">
-                        Видео
-                      </p>
-                      <p className="text-sm font-bold leading-none">
-                        {profile.videosCount}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 pt-4 border-t border-neutral-100 dark:border-neutral-800">
-                  <Link
-                    href={`/authors/${profile.slug}`}
-                    target="_blank"
-                    className="flex-1 py-2.5 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-900 dark:text-white rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-colors"
-                  >
-                    <ExternalLink size={14} />
-                    Страница спикера
-                  </Link>
-                  <button
-                    onClick={() =>
-                      handleDelete(
-                        profile.userId,
-                        profile.user?.firstName || "этого спикера",
+    <section lang={lang} dir={lang === "he" ? "rtl" : "ltr"} className={root}>
+      {editing !== undefined ? (
+        <AuthorEditor
+          row={editing}
+          people={people.filter((p) => !owners.has(p.id))}
+          lang={lang}
+          action={action}
+          close={(id) => {
+            setEditing(undefined);
+            if (id) {
+              setRecent(id);
+              setQuery("");
+            }
+            if (id === undefined) clear();
+            window.scrollTo({ top: 0, behavior: "instant" });
+          }}
+        />
+      ) : (
+        <>
+          <header className="flex flex-wrap gap-4 justify-between items-center">
+            <h1 className="font-black tracking-tight text-3xl">
+              {t("Авторы", "Authors", "מחברים")}{" "}
+              <span className={muted}>· {authors.length}</span>
+            </h1>
+            <button className={primary} onClick={() => open()}>
+              <Plus size={18} />{" "}
+              {t("Создать автора", "Create author", "יצירת מחבר")}
+            </button>
+          </header>
+          {status}
+          <LibrarySearch
+            title={t(
+              "Поиск по имени или адресу профиля",
+              "Search by name or profile URL",
+              "חיפוש לפי שם או כתובת",
+            )}
+            value={query}
+            onChange={setQuery}
+          />
+          <div
+            className={
+              panel + " divide-y divide-neutral-200 dark:divide-neutral-800"
+            }
+          >
+            {!list.length && (
+              <div className="text-center p-8 space-y-3">
+                <p className={muted}>
+                  {authors.length
+                    ? t(
+                        "Авторы не найдены",
+                        "No authors found",
+                        "לא נמצאו מחברים",
                       )
-                    }
-                    disabled={deletingId === profile.userId}
-                    className="w-10 h-10 rounded-xl bg-red-50 dark:bg-red-500/10 text-red-500 hover:bg-red-500 hover:text-white flex items-center justify-center transition-all shrink-0"
-                    title="Удалить профиль"
-                  >
-                    {deletingId === profile.userId ? (
-                      <Loader2 size={16} className="animate-spin" />
-                    ) : (
-                      <Trash2 size={16} />
-                    )}
+                    : t(
+                        "Создайте первого автора. Регистрация лектора не потребуется.",
+                        "Create your first author without an account.",
+                        "אפשר ליצור מחבר ללא חשבון.",
+                      )}
+                </p>
+                {query && (
+                  <button className={secondary} onClick={() => setQuery("")}>
+                    {t("Сбросить поиск", "Clear search", "ניקוי חיפוש")}
                   </button>
-                </div>
-              </motion.div>
-            ))
+                )}
+              </div>
+            )}
+            {list.map((row) => {
+              const p = row.profile;
+              const visible = p.isActive && row.available;
+              const href = lessonsUrl(p.slug, lang);
+              return (
+                <article
+                  key={p.id}
+                  className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 p-4 sm:p-5"
+                >
+                  <div className="flex min-w-0 gap-3 items-center flex-1 basis-60">
+                    <Avatar src={p.photoUrl || row.image} name={name(row)} />
+                    <div className="min-w-0">
+                      <h2 className="text-base font-bold leading-snug">
+                        {visible ? (
+                          <Link
+                            className="hover:underline"
+                            href={"/authors/" + encodeURIComponent(p.slug)}
+                          >
+                            {name(row)}{" "}
+                            <ArrowUpRight
+                              size={15}
+                              className="inline text-neutral-500"
+                            />
+                          </Link>
+                        ) : (
+                          name(row)
+                        )}
+                      </h2>
+                      <div className="flex gap-x-2 gap-y-1 text-xs items-center mt-1.5 flex-wrap text-neutral-600 dark:text-neutral-400">
+                        <span
+                          className={
+                            visible
+                              ? "text-emerald-700 dark:text-emerald-400 font-semibold"
+                              : "font-semibold"
+                          }
+                        >
+                          {visible
+                            ? t("Опубликован", "Published", "פורסם")
+                            : t("Скрыт", "Hidden", "מוסתר")}
+                        </span>
+                        <span>
+                          ·{" "}
+                          {p.userId
+                            ? t("С аккаунтом", "Linked account", "חשבון מקושר")
+                            : t("Без аккаунта", "No account", "ללא חשבון")}
+                        </span>
+                        <span>
+                          · {t("Статьи", "Articles", "מאמרים")}{" "}
+                          {row.articlesCount}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-x-2 flex-wrap">
+                    <Link
+                      href={href}
+                      className="inline-flex items-center gap-1.5 text-sm font-semibold py-3 px-2 hover:underline"
+                    >
+                      <Video size={16} /> {t("Уроки", "Lessons", "שיעורים")} ·{" "}
+                      {row.videosCount}
+                    </Link>
+                    <button
+                      className="inline-flex items-center gap-1.5 px-2 min-h-11 text-sm font-semibold hover:underline"
+                      onClick={() => open(row)}
+                    >
+                      <Pencil size={14} /> {t("Изменить", "Edit", "עריכה")}
+                    </button>
+                    <Link className={secondary} href={href + "&new=1"}>
+                      <Plus size={16} />{" "}
+                      {t("Добавить урок", "Add lesson", "הוספת שיעור")}
+                    </Link>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+function AuthorEditor({
+  row,
+  people,
+  lang,
+  action,
+  close,
+}: Pick<Props, "people" | "lang"> & {
+  row: Row | null;
+  action: ReturnType<typeof useMediaAction>;
+  close: (savedId?: string) => void;
+}) {
+  const { run, busy, status } = action;
+  const t = translate(lang);
+  const current = row?.profile;
+  const [displayName, setName] = useState(row ? name(row) : "");
+  const [photo, setPhoto] = useState(current?.photoUrl || "");
+  const [slug, setSlug] = useState(current?.slug || "");
+  const [bio, setBio] = useState(current?.shortBio || "");
+  const [active, setActive] = useState(
+    row ? row.available && row.profile.isActive : true,
+  );
+  const [userId, setUserId] = useState(current?.userId || "");
+  const [uploading, setUploading] = useState(false);
+  const [urls, setUrls] = useState({
+    websiteUrl: current?.websiteUrl || "",
+    donationLink: current?.donationLink || "",
+    youtubeUrl: current?.youtubeUrl || "",
+    telegramUrl: current?.telegramUrl || "",
+    instagramUrl: current?.instagramUrl || "",
+    facebookUrl: current?.facebookUrl || "",
+  });
+  const labels = {
+    websiteUrl: t("Сайт", "Website", "אתר"),
+    donationLink: t("Поддержка", "Support", "תמיכה"),
+    youtubeUrl: "YouTube",
+    telegramUrl: "Telegram",
+    instagramUrl: "Instagram",
+    facebookUrl: "Facebook",
+  };
+  const keys = Object.keys(labels) as (keyof typeof labels)[];
+  const occupied =
+    !!row && (row.videosCount + row.articlesCount > 0 || !!current?.userId);
+  const disabled = busy || uploading;
+
+  return (
+    <form
+      className="space-y-5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (disabled) return;
+        void run(
+          async () => {
+            const parsed = authorInput.safeParse({
+              id: current?.id,
+              slug:
+                slug.trim() && slug !== current?.slug ? slug.trim() : undefined,
+              userId: userId || null,
+              displayName,
+              photoUrl: photo,
+              shortBio: bio,
+              isActive: active,
+              ...urls,
+            });
+            if (!parsed.success)
+              return {
+                success: false,
+                error: t(
+                  "Проверьте имя, адрес профиля и ссылки HTTPS.",
+                  "Check the name, profile URL and HTTPS links.",
+                  "בדקו שם וקישורים מאובטחים.",
+                ),
+              };
+            return saveAuthor(parsed.data);
+          },
+          (result) => close("id" in result ? result.id : current?.id),
+        );
+      }}
+    >
+      <header className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          disabled={disabled}
+          className={secondary}
+          onClick={() => close()}
+        >
+          <ArrowLeft size={16} className="rtl:rotate-180" />{" "}
+          {t("Авторы", "Authors", "מחברים")}
+        </button>
+        <h1 className="text-2xl font-black tracking-tight">
+          {row
+            ? t("Изменить профиль", "Edit profile", "עריכת פרופיל")
+            : t("Новый автор", "New author", "מחבר חדש")}
+        </h1>
+      </header>
+      <div className={editor}>
+        <fieldset disabled={busy} className="min-w-0 space-y-4">
+          <div className={panel + " p-4 sm:p-6 space-y-4"}>
+            <label className={label}>
+              <span>{t("Публичное имя", "Public name", "שם להצגה")}</span>
+              <input
+                className={box}
+                required
+                maxLength={150}
+                name="displayName"
+                dir="auto"
+                value={displayName}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </label>
+            <ImageField
+              name="photoUrl"
+              title={t("Фото", "Photo", "תמונה")}
+              lang={lang}
+              value={photo}
+              onChange={setPhoto}
+              onBusy={setUploading}
+            />
+            <label className={label}>
+              <span>{t("Описание", "Biography", "ביוגרפיה")}</span>
+              <textarea
+                name="shortBio"
+                dir="auto"
+                maxLength={5000}
+                rows={4}
+                className={box}
+                value={bio}
+                onChange={(e) => setBio(e.target.value)}
+              />
+            </label>
+            <label className={label}>
+              <span>{t("Адрес профиля", "Profile URL", "כתובת הפרופיל")}</span>
+              <div dir="ltr" className="flex items-center gap-2">
+                <span className={muted + " shrink-0 whitespace-nowrap"}>
+                  /authors/
+                </span>
+                <input
+                  name="slug"
+                  value={slug}
+                  dir="ltr"
+                  onChange={(e) => setSlug(e.target.value)}
+                  className={box}
+                  maxLength={100}
+                  required={!!row}
+                  pattern={
+                    slug !== current?.slug
+                      ? "[a-z0-9]+(?:-[a-z0-9]+)*"
+                      : undefined
+                  }
+                  title={t(
+                    "Строчные латинские буквы, цифры и дефисы",
+                    "Lowercase Latin letters, numbers and dashes",
+                    "אותיות באנגלית, ספרות ומקפים",
+                  )}
+                  placeholder={t("Автоматически", "Automatic", "אוטומטי")}
+                />
+              </div>
+              <span className={muted + " block text-xs font-normal"}>
+                {t(
+                  "Строчные латинские буквы, цифры и дефисы.",
+                  "Lowercase Latin letters, numbers and dashes.",
+                  "אותיות באנגלית, ספרות ומקפים.",
+                )}
+              </span>
+            </label>
+          </div>
+          <details className={panel + " px-4 sm:px-6"}>
+            <summary className="cursor-pointer font-bold py-4">
+              {t(
+                "Сайт, соцсети и поддержка",
+                "Links and support",
+                "רשתות וקישורים",
+              )}
+            </summary>
+            <div className="grid gap-3 pb-5 sm:grid-cols-2">
+              {keys.map((key) => (
+                <label key={key} className={label}>
+                  <span>{labels[key]}</span>
+                  <input
+                    type="url"
+                    name={key}
+                    dir="ltr"
+                    placeholder="https://"
+                    maxLength={2048}
+                    className={box}
+                    value={urls[key]}
+                    onChange={(e) =>
+                      setUrls({ ...urls, [key]: e.target.value })
+                    }
+                  />
+                </label>
+              ))}
+            </div>
+          </details>
+          <details className={panel + " px-4 sm:px-6"}>
+            <summary className="cursor-pointer font-bold py-4">
+              {current?.userId
+                ? t("Связанный аккаунт", "Linked account", "חשבון מקושר")
+                : t(
+                    "Связать с аккаунтом · необязательно",
+                    "Link an account · optional",
+                    "קישור לחשבון · רשות",
+                  )}
+            </summary>
+            <div className="space-y-3 pb-5">
+              {current?.userId ? (
+                <p>
+                  {[row?.first, row?.last].filter(Boolean).join(" ") || "—"}
+                </p>
+              ) : (
+                <>
+                  <select
+                    name="userId"
+                    aria-label={t("Аккаунт", "Account", "חשבון")}
+                    className={box}
+                    value={userId}
+                    onChange={(e) => setUserId(e.target.value)}
+                  >
+                    <option value="">
+                      {t("Без аккаунта", "No account", "ללא חשבון")}
+                    </option>
+                    {people.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.first} {p.last} · {p.id.slice(-6)}
+                      </option>
+                    ))}
+                  </select>
+                  <p className={muted}>
+                    {t(
+                      "Роль пользователя сохранится. После сохранения изменить связь здесь нельзя.",
+                      "The role stays the same. Account links cannot be changed here.",
+                      "תפקיד המשתמש יישמר. לא ניתן לשנות את הקישור כאן.",
+                    )}
+                  </p>
+                </>
+              )}
+            </div>
+          </details>
+        </fieldset>
+        <aside className="space-y-4 min-w-0 xl:sticky xl:top-24">
+          <div className={panel + " p-5 space-y-4"}>
+            <h2 className={muted + " font-bold"}>
+              {t("Предпросмотр", "Preview", "תצוגה מקדימה")}
+            </h2>
+            <div className="flex gap-4 items-center">
+              <Avatar src={photo || row?.image} name={displayName} size={72} />
+              <p className="font-black text-xl leading-tight" dir="auto">
+                {displayName || t("Имя автора", "Author name", "שם המחבר")}
+              </p>
+            </div>
+            {bio && (
+              <p
+                dir="auto"
+                className={
+                  muted + " whitespace-pre-wrap max-h-44 overflow-y-auto"
+                }
+              >
+                {bio}
+              </p>
+            )}
+            <div className="flex flex-wrap gap-3 text-sm font-bold">
+              {keys.map((key) => {
+                const href = safeLink(urls[key].trim());
+                return href ? (
+                  <a
+                    key={key}
+                    href={href}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="hover:underline"
+                  >
+                    {labels[key]} ↗
+                  </a>
+                ) : null;
+              })}
+            </div>
+            <label className="flex items-center gap-2 text-sm font-bold cursor-pointer pt-3 border-t border-neutral-200 dark:border-neutral-800">
+              <input
+                type="checkbox"
+                name="isActive"
+                className="size-5 accent-amber-500"
+                disabled={busy || row?.available === false}
+                checked={active}
+                onChange={(e) => setActive(e.target.checked)}
+              />
+              {t("Показывать на сайте", "Publish profile", "הצגה באתר")}
+            </label>
+            {row?.available === false && (
+              <p className={muted}>
+                {t(
+                  "Привязанный аккаунт отключён.",
+                  "The linked account is disabled.",
+                  "החשבון המקושר מושבת.",
+                )}
+              </p>
+            )}
+            <p className={muted + " flex items-start gap-2"}>
+              {active ? (
+                <Eye size={16} className="mt-0.5 shrink-0" />
+              ) : (
+                <EyeOff size={16} className="mt-0.5 shrink-0" />
+              )}
+              {active
+                ? t(
+                    "После сохранения профиль и опубликованные уроки будут доступны всем.",
+                    "Profile and published lessons will be public.",
+                    "הפרופיל והשיעורים שפורסמו יוצגו לכולם.",
+                  )
+                : t(
+                    "Профиль и все уроки будут скрыты, в том числе по прямой ссылке.",
+                    "Profile and lessons will be hidden even via direct links.",
+                    "הפרופיל וכל השיעורים יוסתרו גם בקישור ישיר.",
+                  )}
+            </p>
+          </div>
+          {row && (
+            <div className="space-y-1">
+              <button
+                type="button"
+                className={danger}
+                disabled={disabled || occupied}
+                onClick={() => {
+                  if (
+                    confirm(
+                      t(
+                        "Удалить профиль автора без материалов?",
+                        "Delete this empty profile?",
+                        "האם למחוק את הפרופיל?",
+                      ),
+                    )
+                  )
+                    void run(
+                      () => deleteAuthorProfile(row.profile.id),
+                      () => close(""),
+                    );
+                }}
+              >
+                <Trash2 size={16} />{" "}
+                {t("Удалить профиль", "Delete profile", "מחיקה")}
+              </button>
+              {occupied && (
+                <p className={muted}>
+                  {t(
+                    "Есть связанные материалы или аккаунт. Профиль можно скрыть.",
+                    "Profile linked to content or an account. You can hide it.",
+                    "יש תוכן או חשבון מקושר. אפשר להסתיר את הפרופיל.",
+                  )}
+                </p>
+              )}
+            </div>
           )}
-        </AnimatePresence>
+        </aside>
       </div>
-    </div>
+      <div className={footer}>
+        {status}
+        <button
+          type="button"
+          disabled={disabled}
+          className={secondary}
+          onClick={() => close()}
+        >
+          {t("Отмена", "Cancel", "ביטול")}
+        </button>
+        <button disabled={disabled} className={primary}>
+          {t("Сохранить", "Save", "שמירה")}
+        </button>
+      </div>
+    </form>
   );
 }

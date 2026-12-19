@@ -1,102 +1,81 @@
-// actions/video.ts
 "use server";
-
 import { db } from "@/lib/db";
-import { videos } from "@/lib/db/schema";
-import { desc, eq } from "drizzle-orm";
-import { revalidatePath } from "next/cache";
+import { videos, telegramBroadcasts as campaigns } from "@/lib/db/schema";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { publicVideos } from "@/lib/public-authors";
+import { reportReadFailure } from "@/lib/public-content";
+import {
+  writeVideo,
+  refreshMedia,
+  requireMediaAdmin,
+  lockAdmin,
+} from "@/lib/media-write";
+import { progressFields } from "@/lib/telegram/broadcast";
+import { videoColumns } from "@/lib/media/video-access";
+import { z } from "zod";
 
 export async function getVideos() {
   try {
-    const allVideos = await db.query.videos.findMany({
-      orderBy: [desc(videos.createdAt)],
-      with: {
-        author: {
-          columns: { firstName: true, lastName: true },
-          with: { authorProfile: { columns: { slug: true } } },
-        },
-      },
-    });
-
-    return allVideos.map((video) => ({
-      id: video.id,
-      title: video.title,
-      link: video.link,
-      description: video.description,
-      category: video.category || null, // Теперь без "as any"
-      authorId: video.authorId || "",
-      speaker: video.author
-        ? `${video.author.firstName || ""} ${video.author.lastName || ""}`.trim()
-        : null,
-      authorSlug: video.author?.authorProfile?.slug || null,
-    }));
+    return await publicVideos();
   } catch (error) {
-    console.error("Ошибка при получении видео:", error);
-    return [];
+    reportReadFailure("videos", error);
+    throw Error("Не удалось загрузить уроки");
   }
 }
-
-export async function addVideo(
-  title: string,
-  link: string,
-  authorId?: string | null,
-  category?: string | null,
-) {
-  try {
-    await db.insert(videos).values({
-      title,
-      link,
-      authorId: authorId || null,
-      category: category || null,
-    });
-
-    revalidatePath("/dashboard/videos");
-    revalidatePath("/lessons");
-    revalidatePath("/authors");
-    return { success: true };
-  } catch (error) {
-    console.error("Ошибка при добавлении видео:", error);
-    return { success: false, error: "Не удалось добавить видео" };
-  }
+export async function getAdminVideos() {
+  await requireMediaAdmin();
+  const rows = await db
+    .select({ video: videos, revision: videoColumns.revision, progress: progressFields })
+    .from(videos)
+    .leftJoin(campaigns, eq(campaigns.videoId, videos.id))
+    .orderBy(desc(videos.createdAt));
+  return rows.map(({ video, revision, progress: p }) => ({
+    revision,
+    ...video,
+    notification:
+      !p?.id || !p.count
+        ? "none"
+        : p.sending || (p.queued && p.queued < p.count)
+          ? "sending"
+          : p.queued
+            ? "queued"
+            : p.delivered === p.count
+              ? "done"
+              : p.delivered
+                ? "partial"
+                : "error",
+    stats: p?.id ? p : null,
+  }));
 }
-
-export async function updateVideo(
-  id: string,
-  title: string,
-  link: string,
-  authorId?: string | null,
-  category?: string | null,
-) {
-  try {
-    await db
-      .update(videos)
-      .set({
-        title,
-        link,
-        authorId: authorId || null,
-        category: category || null,
-      })
-      .where(eq(videos.id, id));
-
-    revalidatePath("/dashboard/videos");
-    revalidatePath("/lessons");
-    revalidatePath("/authors");
-    return { success: true };
-  } catch (error) {
-    console.error("Ошибка при обновлении видео:", error);
-    return { success: false, error: "Не удалось обновить видео" };
-  }
+export async function saveVideo(input: unknown) {
+  return writeVideo((await requireMediaAdmin()).id, input);
 }
-
 export async function deleteVideo(id: string) {
+  const actor = await requireMediaAdmin();
   try {
-    await db.delete(videos).where(eq(videos.id, id));
-    revalidatePath("/dashboard/videos");
-    revalidatePath("/lessons");
-    revalidatePath("/authors");
-    return { success: true };
-  } catch (error) {
-    console.error("Ошибка при удалении видео:", error);
-    return { success: false, error: "Не удалось удалить видео" };
+    const rows = await db.transaction(async (tx) => {
+      await lockAdmin(tx, actor.id);
+      return tx
+        .delete(videos)
+        .where(
+          and(
+            eq(videos.id, z.string().uuid().parse(id)),
+            eq(videos.isPublished, false),
+            isNull(videos.firstPublishedAt),
+            inArray(videos.status, ["draft", "rejected"]),
+            sql`not exists (select 1 from telegram_broadcasts c where c.video_id=${videos.id})`,
+          ),
+        )
+        .returning({ id: videos.id });
+    });
+    if (!rows.length) throw Error("missing");
+    refreshMedia();
+    return { success: true as const };
+  } catch {
+    return {
+      success: false as const,
+      error:
+        "Можно удалить только неопубликованный черновик без истории рассылок.",
+    };
   }
 }

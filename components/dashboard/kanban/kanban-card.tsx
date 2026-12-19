@@ -1,5 +1,6 @@
 "use client";
 
+import NextImage from "next/image";
 import { useTaskStore, TaskType } from "@/store/useTaskStore";
 import { useDraggable } from "@dnd-kit/core";
 import { CSS } from "@dnd-kit/utilities";
@@ -98,7 +99,7 @@ export default function KanbanCard({
               <span className="text-[10px] font-bold text-neutral-600 dark:text-neutral-400 hidden sm:block">
                 {assignee.firstName}
               </span>
-              <img
+              <NextImage unoptimized width={64} height={64}
                 src={assignee.imageUrl || "/default-avatar.svg"}
                 alt="assignee"
                 className="w-7 h-7 rounded-full object-cover border-2 border-white dark:border-neutral-900 shadow-sm"

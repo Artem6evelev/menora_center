@@ -1,6 +1,6 @@
 "use server";
 import { CommunityError, communityErrorMessage } from "@/lib/community/errors";
-import { hasFilterProfile, isStaff } from "@/lib/community/policy";
+import { isStaff } from "@/lib/community/policy";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { users, events, eventParticipants, kidsApplications, communityAudit } from "@/lib/db/schema";
@@ -31,7 +31,7 @@ export async function registerChildManually(raw: unknown) {
     const result = await db.transaction(async tx => {
       // Re-check the role inside the transaction; the payload never supplies authority.
       const [staff] = await tx.select().from(users).where(eq(users.id, actor.id)).for("update");
-      if (!isStaff(staff) || !hasFilterProfile(staff)) throw new CommunityError("Недостаточно прав");
+      if (!isStaff(staff)) throw new CommunityError("Недостаточно прав");
       const [existingAudit] = await tx.select().from(communityAudit).where(eq(communityAudit.id, input.requestId));
       if (existingAudit) {
         if (existingAudit.actorId !== actor.id || existingAudit.parentId !== input.parentId) throw new CommunityError("Неверный идентификатор операции");

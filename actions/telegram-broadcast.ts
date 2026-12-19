@@ -1,7 +1,7 @@
 "use server";
 import { db } from "@/lib/db";
 import { requireStaff } from "@/lib/community/server";
-import { communityErrorMessage } from "@/lib/community/errors";
+import { CommunityError, communityErrorMessage } from "@/lib/community/errors";
 import { readAudience } from "@/lib/telegram/audience";
 import { events } from "@/lib/db/schema";
 import { and, asc, ilike, sql } from "drizzle-orm";
@@ -100,9 +100,9 @@ export async function queueTelegramBroadcast(raw: unknown) {
     };
   }
 }
-export async function runTelegramQueue() {
+export async function runTelegramQueue(id: string) {
   await requireStaff();
-  return drainBroadcasts();
+  return drainBroadcasts({ kind: "manual", id });
 }
 export async function getTelegramBroadcastHistory() {
   await requireStaff();
@@ -114,10 +114,11 @@ export async function sendTelegramBroadcast(id: string) {
   try {
     await requireStaff();
     const before = await broadcastProgress(id);
+    if (before.isVideo) throw new CommunityError("Уведомления об уроках обрабатывает планировщик");
     if (before.status === "cancelled")
       return { success: true as const, progress: before };
     if (before.status === "queued" && (before.queued || before.sending))
-      await drainBroadcasts(id);
+      await drainBroadcasts({ kind: "manual", id });
     return { success: true as const, progress: await broadcastProgress(id) };
   } catch (error) {
     return {

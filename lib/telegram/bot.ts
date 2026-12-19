@@ -68,6 +68,8 @@ export async function handleTelegramUpdate(raw: unknown) {
     startParam = start?.[1] ?? null;
   const command =
     callback?.data || text.split(/\s/)[0].replace(/@[A-Za-z0-9_]+$/, "");
+  const videoChoice = command === "/videos_on" || command === "videos_on" ? true :
+    command === "/videos_off" || command === "videos_off" ? false : undefined;
   const action =
     command === "announcements_on" || command === "/subscribe"
       ? "subscribed"
@@ -103,11 +105,14 @@ export async function handleTelegramUpdate(raw: unknown) {
         )
         .for("update");
       const now = new Date();
+      const videosEnabled = !contact.blockedAt && contact.marketingStatus === "subscribed"
+        && action !== "unsubscribed" && (videoChoice ?? contact.videoNotifications);
       await tx
         .update(telegramContacts)
         .set({
           telegramChatId: String(ch.id),
           updatedAt: now,
+          videoNotifications: videosEnabled,
           ...(action
             ? {
                 marketingStatus: action,
@@ -122,7 +127,7 @@ export async function handleTelegramUpdate(raw: unknown) {
         .where(eq(telegramContacts.id, contact.id));
       if (action === "unsubscribed") await tx.update(eventInterests).set({ invitationConsent: false, invitationWithdrawnAt: now }).where(eq(eventInterests.userId, user.id));
       return {
-        contactId: contact.id,
+        contactId: contact.id, videosEnabled,
         status: action === "subscribed" ? "subscribed" : contact.marketingStatus === "blocked" || contact.blockedAt ? "blocked" : action ?? contact.marketingStatus,
         event: startParam ? await campaignLaunchEvent(tx, startParam) : null,
       };
@@ -135,13 +140,24 @@ export async function handleTelegramUpdate(raw: unknown) {
   if (result.status === "blocked") return { processed: true };
   const language = botLanguage(), c = botWelcomeCopy.ru;
   const welcome = botWelcome({ firstName: tg.first_name, language, campaign: startParam, event: result.event, status: result.status });
-  const response = action === "subscribed" ? c.subscribed : action === "unsubscribed" ? c.unsubscribed : welcome.caption;
+  const response = videoChoice !== undefined
+    ? result.videosEnabled ? "Новые видео — уведомления включены."
+      : videoChoice ? "Сначала включите подписку командой /subscribe, затем выберите «Новые видео»." : "Новые видео — уведомления выключены."
+    : action === "subscribed" ? c.subscribed + " Для уроков выберите «Новые видео»."
+    : action === "unsubscribed" ? c.unsubscribed + " Уведомления об уроках выключены." : welcome.caption;
+  const buttons = welcome.keyboard.inline_keyboard;
+  const keyboard = { inline_keyboard: [
+    ...buttons.slice(0, -1),
+    [{ text: result.videosEnabled ? "Новые видео · выключить" : "Новые видео · включить",
+       callback_data: result.videosEnabled ? "videos_off" : "videos_on" }],
+    ...buttons.slice(-1),
+  ] };
   try {
     if (callback)
       await telegramApi("answerCallbackQuery", {
         callback_query_id: callback.id,
       });
-    const message = { chat_id: String(ch.id), parse_mode: "HTML", reply_markup: welcome.keyboard };
+    const message = { chat_id: String(ch.id), parse_mode: "HTML", reply_markup: keyboard };
     if (start) {
       try {
         await telegramApi("sendPhoto", { ...message, photo: welcome.photo, caption: response });
@@ -163,7 +179,7 @@ export async function handleTelegramUpdate(raw: unknown) {
       await db
         .update(telegramContacts)
         .set({
-          marketingStatus: "blocked",
+          marketingStatus: "blocked",videoNotifications:false,
           blockedAt: new Date(),
           lastDeliveryErrorCode: "blocked",
         })

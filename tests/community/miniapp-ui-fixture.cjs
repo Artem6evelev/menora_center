@@ -5,6 +5,12 @@ const root=path.resolve(__dirname,'../..'),fixture=process.env.MINIAPP_UI_FIXTUR
 assert.notEqual(process.env.NODE_ENV,'production');assert.ok(fixture.startsWith('/tmp/menora-'));
 cp.execFileSync(process.execPath,[path.join(__dirname,'http-fixture.cjs')],{cwd:root,env:{...process.env,COMMUNITY_HTTP_FIXTURE:fixture},stdio:'inherit'});
 const write=(file,body)=>{fs.mkdirSync(path.dirname(path.join(fixture,file)),{recursive:true});fs.writeFileSync(path.join(fixture,file),body);};
+// Run the product middleware with a fixture-only implementation of Clerk's wrapper.
+fs.appendFileSync(path.join(fixture,'test-fixture/server.ts'),`
+export const createRouteMatcher=()=> (r:any)=>r.nextUrl.pathname.startsWith("/dashboard");
+export const clerkMiddleware=(fn:any)=>(request:any)=>fn({protect:async()=>{}},request);
+`);
+write('middleware.ts',fs.readFileSync(path.join(__dirname,'../../middleware.ts'),'utf8').replace('@clerk/nextjs/server','@/test-fixture/server'));
 write('.env.local',`NEXT_PUBLIC_APP_URL=http://127.0.0.1:3342
 NEXT_PUBLIC_SUPABASE_URL=https://synthetic.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=synthetic

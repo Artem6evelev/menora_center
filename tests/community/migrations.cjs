@@ -43,7 +43,7 @@ async function metadata(pg) {
 async function fingerprint(pg) {
   const result = {};
   for (const table of ['users', 'events', 'event_participants', 'kids_applications', 'service_participants', 'news', 'videos']) {
-    result[table] = (await pg.query(`select md5(coalesce(string_agg((to_jsonb(t)-'city_id'-'gender'-'affiliation'-'filter_version'-'filter_revision'-'giyur_stage'-'filter_completed_at'-'identity_disabled_at'-'admission_policy'-'visibility')::text,'' order by id),'')) as hash,count(*)::int as count from public."${table}" t`)).rows[0];
+    result[table] = (await pg.query(`select md5(coalesce(string_agg((to_jsonb(t)-'city_id'-'gender'-'affiliation'-'filter_version'-'filter_revision'-'giyur_stage'-'filter_completed_at'-'identity_disabled_at'-'admission_policy'-'visibility'-'youtube_id'-'first_published_at'-'author_profile_id')::text,'' order by id),'')) as hash,count(*)::int as count from public."${table}" t`)).rows[0];
   }
   return result;
 }
@@ -93,6 +93,23 @@ async function repeat(pg) {
     const db = drizzle(pg);
     await migrate(db, { migrationsFolder: prefix });
     const legacy = structuredClone(current);
+    // Restore the actual profile and video model prior to both media migrations.
+    delete legacy.tables['public.author_slug_aliases'];
+    const profiles = legacy.tables['public.author_profiles'];
+    profiles.columns.user_id.notNull = true;
+    profiles.foreignKeys.author_profiles_user_id_users_id_fk.onDelete = 'cascade';
+    delete profiles.columns.display_name;
+    delete profiles.columns.photo_url;
+    const clips = legacy.tables['public.videos'];
+    clips.foreignKeys.videos_author_id_users_id_fk.onDelete = 'set null';
+    delete clips.foreignKeys.videos_author_profile_id_author_profiles_id_fk;
+    delete clips.indexes.videos_author_profile_idx;
+    delete clips.checkConstraints.videos_youtube_id_format;
+    delete clips.uniqueConstraints.videos_youtube_id_key;
+    delete clips.columns.author_profile_id;
+    delete clips.columns.first_published_at;
+    delete clips.columns.youtube_id;
+    clips.columns.is_published.default = true;
     delete legacy.tables['public.community_audit'];
     delete legacy.tables['public.community_registration_drafts'];
     delete legacy.tables['public.event_interests'];
@@ -129,6 +146,9 @@ async function repeat(pg) {
     assert.deepEqual(await fingerprint(pg), before);
     assert.deepEqual(await metadata(pg), evidence.expected);
     assert.equal((await pg.query("select count(*)::int as count from pg_constraint where conrelid='public.kids_applications'::regclass and contype='f'")).rows[0].count, 1);
+    assert.equal((await pg.query("select count(*)::int n from videos where first_published_at=created_at at time zone 'UTC' and youtube_id is null")).rows[0].n,1);
+    assert.equal((await pg.query("select count(*)::int n from telegram_broadcasts")).rows[0].n,0);
+    pass('Old video retains content and receives a publication marker without any campaigns');
     pass('Equivalent pre-existing child FK with a different name is retained without a duplicate');
     assert.deepEqual((await pg.query(`select gender,affiliation,giyur_stage,filter_version,filter_revision from users where id='legacy-giyur'`)).rows[0], { gender: null, affiliation: null, giyur_stage: null, filter_version: null, filter_revision: 0 });
     evidence.upgrade = { businessBefore: before, businessAfter: await fingerprint(pg), ledger: await rows(pg), unknownAnswersRemainNull: true };

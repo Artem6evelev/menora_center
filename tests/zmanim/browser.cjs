@@ -5,7 +5,7 @@ const fs = require("node:fs"),
   assert = require("node:assert/strict");
 const {
   chromium,
-} = require("/tmp/menora-zmanim-browser-runtime/node_modules/playwright");
+} = require("playwright");
 const { parseChabadResponse } = require("../../lib/zmanim/chabad.ts");
 const {
   holidayCalendarForDate,
@@ -237,12 +237,16 @@ async function fit(p, width, height) {
     }
   });
   await test("midnight outage never shows yesterday as today; online recovery loads the new day automatically", async () => {
-    const { c, p } = await setup(1920, 1080, "2026-11-23T21:59:58Z");
+    const { c, p } = await setup(1920, 1080, "2026-11-23T21:59:45Z");
     try {
       let fail = false,
         requests = [];
       await p.route("**/api/zmanim?**", async (r) => {
         const date = new URL(r.request().url()).searchParams.get("date");
+        // The initial SSR response uses the actual date until the first client tick.
+        // Only the two simulated dates have matching rows in the winter fixture.
+        if (!requests.length && date !== "2026-11-23" && date !== "2026-11-24")
+          return r.continue();
         requests.push(date);
         if (fail)
           return r.fulfill({
@@ -252,6 +256,8 @@ async function fit(p, width, height) {
         return r.fulfill({ json: await payload("winter", date) });
       });
       await ready(p);
+      await p.clock.pauseAt(new Date("2026-11-23T21:59:58Z"));
+      assert.ok(requests.includes("2026-11-23"));
       fail = true;
       await p.clock.runFor(4000);
       await p

@@ -1,10 +1,13 @@
+import { readPublic } from "@/lib/public-content";
 import { getNavbarNewsData } from "@/actions/news";
 import { DesktopNavbar } from "./desktop-navbar";
 import { MobileNavbar } from "./mobile-navbar";
 import RouteNavbar from "./route-navbar";
 
 export async function NavBar() {
-  const { latestArticle, categories } = await getNavbarNewsData();
+  const { latestArticle, categories } = (await readPublic("navbar", getNavbarNewsData)) ?? {
+    latestArticle: undefined, categories: [],
+  };
 
   const navItems = [
     // { title: "Услуги", link: "/services" },
@@ -15,9 +18,25 @@ export async function NavBar() {
       highlight: true, // Специальный флаг для подсветки
       icon: "baby",
     },
-    // { title: "Видеоуроки", link: "/lessons" },
-    // { title: "Авторы", link: "/authors" },
-
+    {
+      title: "Уроки",
+      link: "/lessons",
+      disclosure: true,
+      children: [
+        {
+          title: "Все уроки",
+          description: "Видеотека по темам и авторам",
+          link: "/lessons",
+          icon: "play",
+        },
+        {
+          title: "Наши лекторы",
+          description: "Профили и материалы преподавателей",
+          link: "/authors",
+          icon: "users",
+        },
+      ],
+    },
     {
       title: "Новости",
       link: "/news",

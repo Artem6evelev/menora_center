@@ -1,4 +1,5 @@
 "use server";
+import { requireStaff } from "@/lib/community/server";
 
 // Приводим любые форматы номеров к международному стандарту (972...)
 function formatToWhatsAppId(phone: string): string {
@@ -20,6 +21,7 @@ export async function sendMassWhatsApp(
   participants: { phone: string; name: string }[],
   messageTemplate: string,
 ) {
+  await requireStaff();
   try {
     const apiUrl = process.env.WHATSAPP_API_URL;
     const token = process.env.WHATSAPP_API_TOKEN;
@@ -80,7 +82,7 @@ export async function sendMassWhatsApp(
       message: `Рассылка завершена. Успешно: ${successCount}, Ошибок: ${failCount}`,
     };
   } catch (error) {
-    console.error("Ошибка при рассылке:", error);
+    console.error("Ошибка при рассылке");
     return { success: false, error: "Внутренняя ошибка сервера" };
   }
 }

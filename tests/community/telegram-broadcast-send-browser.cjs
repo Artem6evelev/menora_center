@@ -1,5 +1,5 @@
 /* Browser → real staff actions/SQL → in-memory Bot API. No real messages. */
-const fs=require('fs'),assert=require('node:assert/strict'),{chromium}=require('/tmp/menora-browser-runtime/node_modules/playwright');
+const fs=require('fs'),assert=require('node:assert/strict'),{chromium}=require('playwright');
 const base=process.env.PUBLIC_EVENT_BROWSER_BASE||'http://127.0.0.1:3382',out=process.env.COMMUNITY_TEST_OUTPUT||'/tmp/menora-broadcast-send-evidence/browser',checks=[],errors=[];let b;
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jBasAAAAASUVORK5CYII=','base64');
 async function test(name,fn){await fn();checks.push({name,status:'PASS'});console.log('PASS '+name);}

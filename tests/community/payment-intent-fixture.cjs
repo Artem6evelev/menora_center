@@ -3,7 +3,9 @@ const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_pro
 const root=path.resolve(__dirname,'../..'),fixture=process.env.MINIAPP_UI_FIXTURE||'/tmp/menora-payment-intent-fixture-20261024';
 assert.ok(fixture.startsWith('/tmp/menora-'));assert.notEqual(process.env.NODE_ENV,'production');
 cp.execFileSync(process.execPath,[path.join(__dirname,'event-participant-delete-fixture.cjs')],{env:{...process.env,MINIAPP_UI_FIXTURE:fixture},stdio:'inherit'});
-const migration=JSON.parse(fs.readFileSync(root+'/drizzle/meta/_journal.json')).entries.at(-1).tag;
+const tracking=JSON.parse(fs.readFileSync(root+'/drizzle/meta/_journal.json')).entries.filter(e=>/^\d{14}_event_payment_intent_tracking$/.test(e.tag));
+assert.equal(tracking.length,1,'Expected one payment tracking migration');
+const migration=tracking[0].tag;
 const cutoff=fs.readFileSync(root+'/drizzle/'+migration+'.sql','utf8').split('--> statement-breakpoint')[1];
 const file=path.join(fixture,'app/api/test-payment-intent/route.ts');fs.mkdirSync(path.dirname(file),{recursive:true});
 fs.writeFileSync(path.join(fixture,'lib/telegram/bot-api.ts'),`export class TelegramApiError extends Error {constructor(public kind:string,public retryAfter=0){super(kind);}}

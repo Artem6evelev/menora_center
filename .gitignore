@@ -9,3 +9,5 @@ node_modules
 .next.next
 .next
 .next/
+.vercel/
+/supabase/.temp/

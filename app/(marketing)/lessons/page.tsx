@@ -1,47 +1,48 @@
-// app/lessons/page.tsx
-import { getVideos } from "@/actions/video";
+import type { Metadata } from "next";
+import { locale, translate } from "@/lib/locale";
+import { publicVideos } from "@/lib/public-authors";
+import { readPublic } from "@/lib/public-content";
+import { filterLessons, param, type Query } from "@/components/lessons/catalogue";
+import { Library, LessonGrid, EmptyState, Unavailable, Pagination } from "@/components/lessons/library";
 import LessonsClient from "@/components/lessons/lessons-client";
+import s from "@/components/lessons/library.module.css";
 
-export const metadata = {
-  title: "Видеоуроки | Menorah Center Rishon Lezion",
-  description:
-    "Бесплатные видеоуроки, лекции и вебинары Menorah Center Rishon Lezion по Торе, хасидуту и еврейской жизни.",
+export const dynamic = "force-dynamic";
+const title = "Уроки";
+const description = "Уроки, лекции и вебинары Menorah Center о Торе, хасидуте и еврейской жизни.";
+
+export const metadata: Metadata = {
+  title, description,
+  alternates: { canonical: "/lessons" },
+  openGraph: { title, description, url: "/lessons", type: "website", siteName: "Menorah Center" },
 };
 
-export const revalidate = 0;
-export const dynamic = "force-dynamic";
-
-export default async function LessonsPage() {
-  const videos = await getVideos();
-
+export default async function LessonsPage({ searchParams }: { searchParams: Promise<Query> }) {
+  const query = await searchParams;
+  const lang = locale(param(query.lang));
+  const t = translate(lang);
+  const videos = await readPublic("lessons", () => publicVideos());
+  if (!videos?.length) {
+    return (
+      <Library lang={lang}>
+        <h1 className={s.heading}>{t("Уроки", "Lessons", "שיעורים")}</h1>
+        {videos ? (
+          <EmptyState>
+            <h2>{t("Здесь пока нет уроков", "No lessons yet", "אין עדיין שיעורים")}</h2>
+            <p>{t("Новые уроки появятся здесь после публикации.",
+              "New lessons will appear here once published.", "השיעורים יופיעו כאן לאחר הפרסום.")}</p>
+          </EmptyState>
+        ) : <Unavailable lang={lang} />}
+      </Library>
+    );
+  }
+  const { filters, topics, authors, total, items, page, pages } = filterLessons(videos, query, lang);
   return (
-    <main className="min-h-screen bg-white dark:bg-neutral-950 pt-32 pb-20 relative overflow-hidden">
-      {/* Фоновая сетка (как на странице мероприятий) */}
-      <div className="absolute inset-0 h-full w-full bg-white dark:bg-neutral-950 bg-[linear-gradient(to_right,#80808012_1px,transparent_1px),linear-gradient(to_bottom,#80808012_1px,transparent_1px)] bg-[size:40px_40px] [mask-image:radial-gradient(ellipse_50%_50%_at_50%_0%,#000_70%,transparent_100%)] pointer-events-none" />
-
-      <div className="relative z-10 max-w-7xl mx-auto px-4 md:px-6">
-        {/* ЦЕНТРИРОВАННЫЙ ЗАГОЛОВОК */}
-        <div className="flex flex-col items-center text-center mb-12">
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-neutral-100 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-400 text-[10px] font-black uppercase tracking-widest mb-6">
-            <span>Библиотека знаний</span>
-          </div>
-
-          <h1 className="text-5xl md:text-7xl font-black text-neutral-900 dark:text-white tracking-tighter mb-6">
-            Наши{" "}
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#FFB800] to-orange-500">
-              Видеоуроки
-            </span>
-          </h1>
-
-          <p className="text-lg text-neutral-500 dark:text-neutral-400 font-medium max-w-2xl leading-relaxed">
-            Бесплатные видеоуроки, лекции и вебинары по Торе, хасидуту и
-            еврейской жизни. Выберите видео из списка ниже и смотрите прямо на
-            сайте.
-          </p>
-        </div>
-
-        <LessonsClient initialVideos={videos ?? []} />
-      </div>
-    </main>
+    <Library lang={lang}>
+      <LessonsClient lang={lang} topics={topics} authors={authors} filters={filters} total={total}>
+        <LessonGrid lessons={items} lang={lang} />
+        <Pagination page={page} pages={pages} lang={lang} filters={filters} />
+      </LessonsClient>
+    </Library>
   );
 }

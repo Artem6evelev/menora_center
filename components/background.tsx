@@ -1,17 +1,15 @@
 "use client";
 import { cn } from "@/lib/utils";
 import { motion } from "framer-motion";
-import { useTheme } from "next-themes";
-import React, { useId } from "react";
 
 export const Background = () => {
   return (
     <div className="absolute inset-0 h-full w-full pointer-events-none z-0">
       <div className="absolute inset-0 h-full w-full bg-white dark:bg-black pointer-events-none [mask-image:radial-gradient(ellipse_at_center,transparent,white)]" />
-      {Array.from({ length: 6 }).map((_, index) => (
-        <div className="flex" key={"grid-column" + index}>
-          {Array.from({ length: 10 }).map((_, index) => (
-            <GridBlock key={`grid-row` + index} />
+      {Array.from({ length: 6 }).map((_, row) => (
+        <div className="flex" key={row}>
+          {Array.from({ length: 10 }).map((_, column) => (
+            <GridBlock key={column} cell={`${row}-${column}`} />
           ))}
         </div>
       ))}
@@ -19,15 +17,16 @@ export const Background = () => {
   );
 };
 
-const GridBlock = () => {
+// A single background per page. Grid coordinates keep SVG references stable across hydration.
+const GridBlock = ({ cell }: { cell: string }) => {
   return (
     <div className="flex flex-col items-start justify-center  w-60">
       <div className="flex items-center justify-center">
         <Dot />
-        <SVG />
+        <SVG id={`grid-h-${cell}`} />
         {/* <Dot /> */}
       </div>
-      <SVGVertical className="ml-3" />
+      <SVGVertical id={`grid-v-${cell}`} className="ml-3" />
     </div>
   );
 };
@@ -40,11 +39,10 @@ const Dot = () => {
   );
 };
 
-const SVGVertical = ({ className }: { className?: string }) => {
+const SVGVertical = ({ id, className }: { id: string; className?: string }) => {
   const width = 1;
   const height = 140;
 
-  const id = useId();
   return (
     <motion.svg
       width={width}
@@ -82,11 +80,10 @@ const SVGVertical = ({ className }: { className?: string }) => {
   );
 };
 
-const SVG = ({ className }: { className?: string }) => {
+const SVG = ({ id, className }: { id: string; className?: string }) => {
   const width = 300;
   const height = 1;
 
-  const id = useId();
   return (
     <motion.svg
       width={width}

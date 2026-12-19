@@ -27,7 +27,7 @@ function source(file) {
       const resolved = id.startsWith('@/') ? id.slice(2) : path.relative(root, path.resolve(path.dirname(absolute), id));
       return source(resolved.endsWith('.ts') ? resolved : resolved + '.ts');
     }
-    if (['node:crypto', 'drizzle-orm', 'drizzle-orm/pg-core', 'next/server'].includes(id)) return require(id);
+    if (['node:crypto', 'zod', 'drizzle-orm', 'drizzle-orm/pg-core', 'next/server'].includes(id)) return require(id);
     throw new Error('Blocked import: ' + id);
   }
   vm.runInNewContext(code, { module: mod, exports: mod.exports, require: localRequire, process: { env },
@@ -232,8 +232,10 @@ function request(body, headers = {}, url = '/api/telegram/miniapp/bootstrap') {
       assert.equal(await count('users'), before); assert.equal((await contactSnapshot(700012)).user_id, 'race-winner');
     });
     await test('nextStep uses existing filter version and policy in filter/resources/profile/home order', async () => {
-      const policy = source('lib/community/policy.ts'), base = { ...first, filterVersion: policy.FILTER_VERSION, filterCompletedAt: new Date(), gender: 'female', affiliation: 'maternal', isProfileComplete: true };
-      for (const [override, expected] of [[{ filterVersion: null }, 'filter'], [{ filterVersion: 1 }, 'filter'], [{ filterCompletedAt: null }, 'filter'], [{ gender: null }, 'filter'], [{ affiliation: 'none', gender: null, isProfileComplete: false }, 'resources'], [{ isProfileComplete: false }, 'profile'], [{}, 'home'], [{ affiliation: 'giyur', giyurStage: null }, 'home']]) {
+      const policy = source('lib/community/policy.ts'), base = { ...first, firstName: 'Synthetic', lastName: 'Test', phone: '+972501234567', dateOfBirth: new Date('1990-01-01'),
+        maritalStatus: 'single', agreedToPrivacy: true, hasChildren: false, city: 'Ришон ле-Цион', filterVersion: policy.FILTER_VERSION, filterCompletedAt: new Date(), gender: 'female', affiliation: 'maternal', isProfileComplete: true };
+      for (const [override, expected] of [[{ filterVersion: null }, 'filter'], [{ filterVersion: 1 }, 'filter'], [{ filterCompletedAt: null }, 'filter'], [{ gender: null }, 'filter'], [{ affiliation: 'none', gender: null, isProfileComplete: false }, 'resources'], [{ isProfileComplete: false }, 'profile'], [{}, 'home'], [{ affiliation: 'giyur', giyurStage: null }, 'filter'],
+        [{ affiliation: 'giyur', giyurStage: 'advanced' }, 'home'], [{ phone: null }, 'profile'], [{ agreedToPrivacy: false }, 'profile']]) {
         assert.equal(userService.miniAppProfile({ ...base, ...override }).nextStep, expected);
       }
     });
@@ -241,7 +243,8 @@ function request(body, headers = {}, url = '/api/telegram/miniapp/bootstrap') {
       const response = await bootstrap.POST(request({ initData: signed() })); assert.equal(response.status, 200);
       const json = await response.json(); assert.deepEqual(Object.keys(json).sort(), ['ok', 'profile']);
       assert.deepEqual(Object.keys(json.profile).sort(), ['affiliation', 'filterCompleted', 'firstName', 'nextStep', 'profileComplete']);
-      assert.equal(json.profile.nextStep, 'home'); assert.equal(response.headers.get('cache-control'), 'no-store');
+      // This existing profile has a completion flag but lacks ordinary required fields.
+      assert.equal(json.profile.nextStep, 'profile'); assert.equal(response.headers.get('cache-control'), 'no-store');
       const cookie = response.headers.get('set-cookie'); assert.match(cookie, /HttpOnly/i); assert.match(cookie, /SameSite=lax/i); assert.match(cookie, /Path=\//); assert.match(cookie, /Max-Age=86400/);
       token = remember(response); assert.equal(token.length, 43); assert.ok(!JSON.stringify(json).includes(token));
     });

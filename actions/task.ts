@@ -56,7 +56,7 @@ export async function createTask(data: CreateTaskInput) {
     revalidatePath("/dashboard/kanban");
     return { success: true };
   } catch (error) {
-    console.error("Ошибка при создании задачи:", error);
+    console.error("Ошибка при создании задачи");
     return { success: false, error: "Не удалось создать задачу" };
   }
 }
@@ -76,7 +76,7 @@ export async function updateTaskStatusAction(
 
     return { success: true };
   } catch (error) {
-    console.error("Ошибка при обновлении статуса:", error);
+    console.error("Ошибка при обновлении статуса");
     return { success: false, error: "Не удалось обновить статус" };
   }
 }
@@ -89,7 +89,7 @@ export async function deleteTaskAction(taskId: string) {
     await db.delete(tasks).where(eq(tasks.id, taskId));
     return { success: true };
   } catch (error) {
-    console.error("Ошибка при удалении задачи:", error);
+    console.error("Ошибка при удалении задачи");
     return { success: false, error: "Не удалось удалить задачу" };
   }
 }
@@ -101,7 +101,7 @@ export async function updateTaskAction(taskId: string, data: any) {
     await db.update(tasks).set(input).where(eq(tasks.id, taskId));
     return { success: true };
   } catch (error) {
-    console.error("Ошибка при обновлении задачи:", error);
+    console.error("Ошибка при обновлении задачи");
     return { success: false, error: "Не удалось обновить задачу" };
   }
 }

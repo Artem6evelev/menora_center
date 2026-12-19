@@ -1,45 +1,80 @@
 // app/actions/moderation.actions.ts
 "use server";
 
+import { videoColumns } from "@/lib/media/video-access";
+import { refreshMedia, writeVideo } from "@/lib/media-write";
 import { auth } from "@clerk/nextjs/server";
 import { db } from "@/lib/db";
-import { news, videos, users, notifications } from "@/lib/db/schema";
-import { eq, desc, and } from "drizzle-orm";
+import {
+  news,
+  videos,
+  users,
+  notifications,
+  authorProfiles,
+} from "@/lib/db/schema";
+import { z } from "zod";
+import { eq, desc, and, inArray, isNull, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { requirePrivateScope, requireStaff } from "@/lib/community/server";
+import { isStaff } from "@/lib/community/policy";
+import { requireCommunityUser, requireStaff } from "@/lib/community/server";
 
+function ownedProfile(userId: string) {
+  return sql`((${videos.authorProfileId} is null and ${videos.authorId}=${userId})
+    or exists (select 1 from author_profiles p where p.id=${videos.authorProfileId} and p.user_id=${userId}))`;
+}
+function validContent(id: string, type: string) {
+  return (
+    z.string().uuid().safeParse(id).success &&
+    (type === "video" || type === "news")
+  );
+}
+
+async function requireAuthor(userId: string) {
+  const actor = await requireCommunityUser(userId);
+  if (actor.role !== "author" && !isStaff(actor)) throw Error("Нет доступа");
+}
 // 1. Получение контента автора (для Кабинета Автора)
 export async function getAuthorContent(authorUserId: string) {
-  await requirePrivateScope(authorUserId);
+  await requireAuthor(authorUserId);
   const authorNews = await db.query.news.findMany({
     where: eq(news.authorId, authorUserId),
     orderBy: [desc(news.createdAt)],
   });
 
-  const authorVideos = await db.query.videos.findMany({
-    where: eq(videos.authorId, authorUserId),
-    orderBy: [desc(videos.createdAt)],
-  });
+  const authorVideos = await db.select(videoColumns).from(videos)
+    .where(ownedProfile(authorUserId)).orderBy(desc(videos.createdAt));
 
   return { articles: authorNews, videos: authorVideos };
 }
 
-export async function submitForReview(id: string, type: "news" | "video") {
+export async function submitForReview(id: string, type: "news" | "video", revision?: string) {
   const { userId } = await auth();
   if (!userId) throw new Error("Не авторизован");
-  await requirePrivateScope(userId);
+  await requireAuthor(userId);
 
   const table = type === "news" ? news : videos;
 
+  if (!validContent(id, type)) throw Error("Не удалось проверить материал");
   // 1. Меняем статус на "pending"
-  await db
-    .update(table as any)
+  const updated = await db
+    .update(table)
     .set({
       status: "pending",
       rejectionReason: null,
       isPublished: false,
     })
-    .where(eq((table as any).id, id));
+    .where(
+      and(
+        eq(table.id, id),
+        eq(table.authorId, userId),
+        eq(table.isPublished, false),
+        inArray(table.status, ["draft", "rejected"]),
+        type === "video" ? ownedProfile(userId) : undefined,
+        type === "video" && revision !== undefined ? eq(videoColumns.revision, revision) : undefined,
+      ),
+    )
+    .returning({ id: table.id });
+  if (!updated.length) throw new Error("Нет доступа");
 
   // 2. Ищем суперадмина (или админов), чтобы отправить им уведомление
   const adminUsers = await db
@@ -78,17 +113,33 @@ export async function getPendingContent() {
   await requireStaff();
   const pendingNews = await db.query.news.findMany({
     where: eq(news.status, "pending"),
-    with: { author: true },
+    with: {
+      author: { columns: { firstName: true, lastName: true, imageUrl: true } },
+    },
     orderBy: [desc(news.createdAt)],
   });
 
   const pendingVideos = await db.query.videos.findMany({
     where: eq(videos.status, "pending"),
-    with: { author: true },
+    with: {
+      author: { columns: { firstName: true, lastName: true, imageUrl: true } },
+      lecturer: { columns: { displayName: true } },
+    },
     orderBy: [desc(videos.createdAt)],
   });
 
-  return { articles: pendingNews, videos: pendingVideos };
+  return {
+    articles: pendingNews,
+    videos: pendingVideos.map(({ lecturer, ...item }) => ({
+      ...item,
+      speaker:
+        lecturer?.displayName ||
+        [item.author?.firstName, item.author?.lastName]
+          .filter(Boolean)
+          .join(" ") ||
+        null,
+    })),
+  };
 }
 
 // 4. Решение Суперадмина (Одобрить или Отклонить)
@@ -100,91 +151,114 @@ export async function moderateContent(
 ) {
   const { userId } = await auth();
   if (!userId) throw new Error("Не авторизован");
-  await requirePrivateScope(userId);
-
   await requireStaff();
-  const [dbUser] = await db.select().from(users).where(eq(users.id, userId));
-  if (dbUser?.role !== "superadmin" && dbUser?.role !== "admin") {
-    throw new Error("Нет прав");
+  if (
+    !validContent(id, type) ||
+    !["approve", "reject"].includes(action) ||
+    (comment !== undefined &&
+      (typeof comment !== "string" || comment.length > 5000))
+  ) {
+    return { success: false as const, error: "Проверьте данные решения." };
   }
-
+  if (type === "video" && action === "approve")
+    return writeVideo(userId, id, "approve");
   const table = type === "news" ? news : videos;
-
-  if (action === "approve") {
-    await db
-      .update(table as any)
-      .set({ status: "published", isPublished: true, rejectionReason: null })
-      .where(eq((table as any).id, id));
-  } else {
-    await db
-      .update(table as any)
-      .set({ status: "rejected", isPublished: false, rejectionReason: comment })
-      .where(eq((table as any).id, id));
-  }
-
-  revalidatePath("/dashboard/moderation");
-  revalidatePath("/dashboard/author-cabinet");
-  return { success: true };
+  const updated = await db
+    .update(table)
+    .set(
+      action === "approve"
+        ? { status: "published", isPublished: true, rejectionReason: null }
+        : { status: "rejected", isPublished: false, rejectionReason: comment },
+    )
+    .where(
+      and(
+        eq(table.id, id),
+        eq(table.status, "pending"),
+        eq(table.isPublished, false),
+      ),
+    )
+    .returning({ id: table.id });
+  if (!updated.length)
+    return { success: false as const, error: "Материал уже рассмотрен." };
+  refreshMedia();
+  return { success: true as const };
 }
-
-// app/actions/moderation.actions.ts (добавь в конец файла)
 
 export async function authorCreateVideo(
   title: string,
   link: string,
   category: string,
+  id?: string,
+  description?: string,
 ) {
   const { userId } = await auth();
   if (!userId) throw new Error("Не авторизован");
-  await requirePrivateScope(userId);
+  await requireAuthor(userId);
 
-  try {
-    await db.insert(videos).values({
+  const [profile] = await db
+    .select({ id: authorProfiles.id })
+    .from(authorProfiles)
+    .where(eq(authorProfiles.userId, userId));
+  if (!profile)
+    return { success: false as const, error: "Профиль автора недоступен." };
+  return writeVideo(
+    userId,
+    {
+      id,
       title,
       link,
-      category: category || null,
-      authorId: userId,
-      status: "draft", // Автор всегда создает черновик
+      category,
+      description,
+      authorProfileId: profile.id,
       isPublished: false,
-    });
-    revalidatePath("/dashboard/author-profile");
-    return { success: true };
-  } catch (error: any) {
-    return { success: false, error: error.message };
-  }
+    },
+    "author",
+  );
 }
 
 export async function authorDeleteContent(id: string, type: "news" | "video") {
   const { userId } = await auth();
   if (!userId) throw new Error("Не авторизован");
-  await requirePrivateScope(userId);
+  await requireAuthor(userId);
 
   try {
     const table = type === "news" ? news : videos;
-    // Удаляем только если это контент текущего автора
-    await db
-      .delete(table as any)
+    if (!validContent(id, type)) throw Error("invalid");
+    const removed = await db
+      .delete(table)
       .where(
-        and(eq((table as any).id, id), eq((table as any).authorId, userId)),
-      );
-    revalidatePath("/dashboard/author-profile");
+        and(
+          eq(table.id, id),
+          eq(table.authorId, userId),
+          type === "video"
+            ? and(
+                ownedProfile(userId),
+                eq(videos.isPublished, false),
+                isNull(videos.firstPublishedAt),
+                inArray(videos.status, ["draft", "rejected"]),
+                sql`not exists (select 1 from telegram_broadcasts c where c.video_id=${videos.id})`,
+              )
+            : undefined,
+        ),
+      )
+      .returning({ id: table.id });
+    if (!removed.length) throw Error("missing");
+    refreshMedia();
     return { success: true };
-  } catch (error: any) {
-    return { success: false, error: error.message };
+  } catch {
+    return { success: false, error: "Ошибка удаления" };
   }
 }
 
-// 🔥 НОВАЯ ФУНКЦИЯ ДЛЯ САЙДБАРА: Подсчет материалов на проверке
 export async function getPendingCount() {
   await requireStaff();
-  const pendingNews = await db
-    .select()
-    .from(news)
-    .where(eq(news.status, "pending"));
-  const pendingVideos = await db
-    .select()
-    .from(videos)
-    .where(eq(videos.status, "pending"));
-
-  return pendingNews.length + pendingVideos.length;
+  const [counts] = await db
+    .select({
+      count: sql<number>`(
+    (select count(*) from news where status='pending') +
+    (select count(*) from videos where status='pending')
+  )::int`,
+    })
+    .from(sql`(select 1) as counts`);
+  return counts.count;
 }

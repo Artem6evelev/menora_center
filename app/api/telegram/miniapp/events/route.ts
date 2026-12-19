@@ -1,4 +1,4 @@
-import { withMiniAppSession, withMiniAppSessionRead } from "@/lib/telegram/miniapp-session";
+import { withCompletedSession, withMiniAppSessionRead } from "@/lib/telegram/miniapp-session";
 import {
   miniAppErrorResponse,
   miniAppResponse,
@@ -44,7 +44,7 @@ export async function POST(request: Request) {
   try {
     requireMiniAppSameOrigin(request);
     const body = await readMiniAppJson(request);
-    return await withMiniAppSession(async (tx, user) =>
+    return await withCompletedSession(async (tx, user) =>
       miniAppResponse({
         ok: true,
         ...(await miniAppEventAction(tx, user, body)),

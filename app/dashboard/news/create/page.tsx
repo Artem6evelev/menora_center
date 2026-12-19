@@ -1,3 +1,4 @@
+import { linkedNewsAuthors } from "@/lib/public-authors";
 import { requireDashboardFilter } from "@/lib/community/server";
 import { auth } from "@clerk/nextjs/server";
 import { db } from "@/lib/db";
@@ -42,16 +43,7 @@ export default async function CreateNewsPage({
   let authorsList: { id: string; name: string }[] = [];
 
   if (effectiveRole === "admin" || effectiveRole === "superadmin") {
-    const fetchedProfiles = await db.query.authorProfiles.findMany({
-      with: { user: true },
-    });
-
-    authorsList = fetchedProfiles.map((profile) => ({
-      id: profile.userId,
-      name:
-        `${profile.user?.firstName || ""} ${profile.user?.lastName || ""}`.trim() ||
-        "Без имени",
-    }));
+    authorsList = await linkedNewsAuthors();
   }
 
   return (

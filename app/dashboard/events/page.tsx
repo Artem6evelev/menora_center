@@ -1,7 +1,5 @@
 import { requireDashboardFilter } from "@/lib/community/server";
-import AccessScreen from "@/components/community/access-screen";
-import { currentCommunityUser } from "@/lib/community/server";
-import { communityAccess, hasFilterProfile, isStaff } from "@/lib/community/policy";
+import { isStaff } from "@/lib/community/policy";
 import { getEvents, getEventCategories } from "@/actions/event";
 import EventsClient from "@/components/dashboard/events/event-client";
 import { auth } from "@clerk/nextjs/server";
@@ -12,13 +10,11 @@ import { redirect } from "next/navigation";
 
 export default async function EventsPage({ searchParams }: { searchParams: Promise<{ notice?: string }> }) {
   const notice = (await searchParams).notice;
-  await requireDashboardFilter();
+  const profile = await requireDashboardFilter();
   const { userId } = await auth();
   if (!userId) redirect("/sign-in");
 
-  const profile = await currentCommunityUser();
-  const access = communityAccess(profile);
-  if (!(hasFilterProfile(profile) && isStaff(profile))) redirect("/events");
+  if (!isStaff(profile)) redirect("/events");
   const eventsData = await getEvents();
   const categories = await getEventCategories();
 

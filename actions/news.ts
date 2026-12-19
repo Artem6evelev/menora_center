@@ -1,12 +1,17 @@
 "use server";
 
+import { reportReadFailure } from "@/lib/public-content";
 import { db } from "@/lib/db";
 import { news, newsCategories, newsComments } from "@/lib/db/schema";
 import { desc, eq, sql, and } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { requireStaff } from "@/lib/community/server";
+import { isStaff } from "@/lib/community/policy";
+import { requireCommunityUser, requireStaff } from "@/lib/community/server";
 import { createClient } from "@supabase/supabase-js";
-import { auth } from "@clerk/nextjs/server";
+import { randomUUID } from "node:crypto";
+import { validateBroadcastImage } from "@/lib/telegram/broadcast-image";
+import { storageOptions } from "@/lib/media/storage-options";
+import { z } from "zod";
 
 // --- УТИЛИТА ТРАНСЛИТЕРАЦИИ ---
 function transliterate(word: string) {
@@ -52,6 +57,14 @@ function transliterate(word: string) {
     .join("");
 }
 
+const published = and(eq(news.isPublished, true), eq(news.status, "published"));
+async function newsAuthor() {
+  const actor = await requireCommunityUser();
+  if (!isStaff(actor) && actor.role !== "author")
+    throw Error("Нет доступа к публикации");
+  return actor;
+}
+
 // 1. Получение новостей для Админки
 export async function getAdminNews() {
   await requireStaff();
@@ -69,63 +82,52 @@ export async function createNews(data: {
   categoryId?: string | null;
   status?: "draft" | "pending" | "published" | "rejected"; // <-- НОВОЕ ПОЛЕ
 }) {
-  const { userId } = await auth();
-  if (!userId) return { success: false, error: "Не авторизован" };
-
   try {
+    const actor = await newsAuthor();
     const slug = `${transliterate(data.title).replace(/[^a-z0-9]+/g, "-")}-${Date.now()}`;
 
     // Определяем статус: если передан явно - берем его, иначе смотрим на isPublished
-    const finalStatus =
-      data.status || (data.isPublished ? "published" : "draft");
+    const finalStatus = !isStaff(actor)
+      ? "draft"
+      : z
+          .enum(["draft", "pending", "published", "rejected"])
+          .parse(
+            data.status ?? (data.isPublished === true ? "published" : "draft"),
+          );
 
     await db.insert(news).values({
       title: data.title,
       content: data.content,
       imageUrl: data.imageUrl,
       isPublished: finalStatus === "published", // Синхронизируем старое поле с новым статусом
-      isPinned: data.isPinned,
+      isPinned: isStaff(actor) && data.isPinned === true,
       categoryId: data.categoryId,
-      authorId: data.targetAuthorId || userId,
+      authorId: (isStaff(actor) && data.targetAuthorId) || actor.id,
       status: finalStatus, // <-- СОХРАНЯЕМ СТАТУС
       slug,
     });
 
+    revalidatePath("/authors/[slug]", "page");
     revalidatePath("/dashboard/news");
     revalidatePath("/news");
     revalidatePath("/dashboard/author-profile");
     return { success: true };
-  } catch (error) {
-    console.error(error);
+  } catch {
     return { success: false, error: "Не удалось сохранить новость" };
   }
 }
 
-// Вспомогательная функция для проверки прав (Добавь ее перед updateNews)
-async function hasEditPermissions(articleId: string) {
-  const { userId } = await auth();
-  if (!userId) return false;
-
-  // 1. Ищем пользователя, чтобы узнать его роль
-  const { users } = await import("@/lib/db/schema");
-  const currentUser = await db.query.users.findFirst({
-    where: eq(users.id, userId),
-  });
-
-  // 2. Если это админ или суперадмин — разрешаем всё!
-  if (currentUser?.role === "admin" || currentUser?.role === "superadmin") {
-    return true;
-  }
-
-  // 3. Иначе проверяем, является ли пользователь автором конкретно этой статьи
-  const article = await db.query.news.findFirst({
-    where: eq(news.id, articleId),
-  });
-
-  return article?.authorId === userId;
+// Keep the ownership check in the mutation itself, even if a row is reassigned.
+function ownedArticle(
+  id: string,
+  actor: Awaited<ReturnType<typeof newsAuthor>>,
+) {
+  return and(
+    eq(news.id, id),
+    isStaff(actor) ? undefined : eq(news.authorId, actor.id),
+  );
 }
 
-// 🔥 ОБНОВЛЕННАЯ ФУНКЦИЯ UPDATE
 export async function updateNews(
   id: string,
   data: {
@@ -139,32 +141,32 @@ export async function updateNews(
   },
 ) {
   try {
-    // ПРОВЕРКА ПРАВ: Если нет прав - отклоняем запрос
-    const canEdit = await hasEditPermissions(id);
-    if (!canEdit) {
-      return {
-        success: false,
-        error: "У вас нет прав на редактирование этой статьи",
-      };
-    }
-
-    const updatePayload: any = {
-      ...data,
-      updatedAt: new Date(),
-    };
-
-    // Если суперадмин решил сменить автора статьи - сохраняем
-    if (data.targetAuthorId) {
-      updatePayload.authorId = data.targetAuthorId;
-    }
-
-    await db.update(news).set(updatePayload).where(eq(news.id, id));
-
+    const actor = await newsAuthor();
+    const staff = isStaff(actor);
+    const publish = staff && data.isPublished === true;
+    const updated = await db
+      .update(news)
+      .set({
+        title: data.title,
+        content: data.content,
+        imageUrl: data.imageUrl,
+        categoryId: data.categoryId,
+        isPublished: publish,
+        status: publish ? "published" : "draft",
+        isPinned: staff && data.isPinned === true,
+        ...(staff && data.targetAuthorId
+          ? { authorId: data.targetAuthorId }
+          : {}),
+        updatedAt: new Date(),
+      })
+      .where(ownedArticle(id, actor))
+      .returning({ id: news.id });
+    if (!updated.length) return { success: false, error: "Материал не найден" };
+    revalidatePath("/authors/[slug]", "page");
     revalidatePath("/dashboard/news");
     revalidatePath("/news");
     return { success: true };
-  } catch (error: any) {
-    console.error("Ошибка обновления новости:", error);
+  } catch {
     return { success: false, error: "Не удалось обновить новость" };
   }
 }
@@ -172,33 +174,31 @@ export async function updateNews(
 // 🔥 ОБНОВЛЕННАЯ ФУНКЦИЯ DELETE
 export async function deleteNews(id: string) {
   try {
-    // ПРОВЕРКА ПРАВ: Если нет прав - отклоняем запрос
-    const canEdit = await hasEditPermissions(id);
-    if (!canEdit) {
-      return {
-        success: false,
-        error: "У вас нет прав на удаление этой статьи",
-      };
-    }
-
-    await db.delete(news).where(eq(news.id, id));
+    const actor = await newsAuthor();
+    const [removed] = await db
+      .delete(news)
+      .where(ownedArticle(id, actor))
+      .returning({ id: news.id });
+    if (!removed) return { success: false, error: "Нет доступа к этой статье" };
+    revalidatePath("/authors/[slug]", "page");
     revalidatePath("/dashboard/news");
     revalidatePath("/news");
     return { success: true };
-  } catch (error) {
+  } catch {
     return { success: false, error: "Ошибка при удалении" };
   }
 }
 
 export async function getPublicNews(categorySlug?: string) {
-  let condition = eq(news.isPublished, true);
+  let condition = published;
   if (categorySlug) {
     const cat = await db.query.newsCategories.findFirst({
       where: eq(newsCategories.slug, categorySlug),
     });
-    if (cat) condition = and(condition, eq(news.categoryId, cat.id)) as any;
+    if (cat) condition = and(condition, eq(news.categoryId, cat.id));
   }
   return await db.query.news.findMany({
+    columns: { authorId: false, rejectionReason: false },
     where: condition,
     orderBy: [desc(news.isPinned), desc(news.createdAt)],
   });
@@ -207,34 +207,24 @@ export async function getPublicNews(categorySlug?: string) {
 // actions/news.ts
 
 export async function uploadImageAction(formData: FormData) {
-  const file = formData.get("file") as File;
-  if (!file) return { success: false, error: "Файл не найден" };
-
-  const supabase = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
-  );
-
-  // 1. Берем только расширение файла (например, "png" или "jpg")
-  const fileExt = file.name.split(".").pop();
-
-  // 2. Генерируем полностью безопасное имя файла из цифр и случайных букв
-  const safeFilename = `${Date.now()}-${Math.random().toString(36).substring(2, 9)}.${fileExt}`;
-
-  // 3. Путь, куда сохраняем
-  const filePath = `news/${safeFilename}`;
-
-  const { error } = await supabase.storage
-    .from("images") // Имя корзины в Supabase
-    .upload(filePath, file);
-
-  if (error) {
-    console.error("Supabase Upload Error:", error);
-    return { success: false, error: error.message };
+  await newsAuthor();
+  const file = formData.get("file");
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!(file instanceof File) || !file.size || file.size > 1024 * 1024)
+    return { success: false, error: "Выберите изображение до 1 МБ" };
+  if (!url || !key) return { success: false, error: "Хранилище временно недоступно" };
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const extension = validateBroadcastImage(bytes, file.type);
+    const storage = createClient(url, key, storageOptions(url, key)).storage.from("images");
+    const filePath = "news/" + randomUUID() + "." + extension;
+    const { error } = await storage.upload(filePath, bytes, { contentType: file.type, upsert: false });
+    if (error) return { success: false, error: "Не удалось загрузить изображение" };
+    return { success: true, url: storage.getPublicUrl(filePath).data.publicUrl };
+  } catch {
+    return { success: false, error: "Проверьте изображение или попробуйте позже" };
   }
-
-  const { data } = supabase.storage.from("images").getPublicUrl(filePath);
-  return { success: true, url: data.publicUrl };
 }
 
 // 1. Получить статью по Slug
@@ -243,26 +233,51 @@ export async function getNewsBySlug(slug: string) {
     await db
       .update(news)
       .set({ views: sql`${news.views} + 1` })
-      .where(eq(news.slug, slug));
+      .where(and(eq(news.slug, slug), published));
 
     const article = await db.query.news.findFirst({
-      where: eq(news.slug, slug),
+      where: and(eq(news.slug, slug), published),
+      columns: { authorId: false, rejectionReason: false },
       with: {
         comments: {
-          with: { user: { columns: { id: true, firstName: true, lastName: true, imageUrl: true } } },
+          with: {
+            user: {
+              columns: {
+                id: true,
+                firstName: true,
+                lastName: true,
+                imageUrl: true,
+              },
+            },
+          },
           orderBy: [desc(newsComments.createdAt)],
         },
         // 🔥 ДОБАВЛЯЕМ ЭТУ СТРОКУ, ЧТОБЫ ПОДТЯНУТЬ АВТОРА
         author: {
-          columns: { id: true, firstName: true, lastName: true, imageUrl: true },
-          with: { authorProfile: true },
+          columns: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            imageUrl: true,
+            identityDisabledAt: true,
+          },
+          with: { authorProfile: { columns: { slug: true, isActive: true } } },
         },
       },
     });
 
-    return article;
+    if (!article?.author) return article;
+    const { identityDisabledAt, ...author } = article.author;
+    return {
+      ...article,
+      author:
+        identityDisabledAt ||
+        (author.authorProfile && !author.authorProfile.isActive)
+          ? null
+          : author,
+    };
   } catch (error) {
-    console.error("Ошибка загрузки статьи:", error);
+    reportReadFailure("article", error);
     return null;
   }
 }
@@ -272,20 +287,37 @@ export async function addNewsComment(
   userId: string,
   content: string,
 ) {
-  await db.insert(newsComments).values({ newsId, userId, content });
+  const actor = await requireCommunityUser(userId);
+  const article = await db.query.news.findFirst({
+    columns: { id: true },
+    where: and(eq(news.id, newsId), published),
+  });
+  if (!article) throw Error("Статья недоступна");
+  await db.insert(newsComments).values({ newsId, userId: actor.id, content });
   revalidatePath(`/news/${newsId}`);
   return { success: true };
 }
 
 export async function deleteNewsComment(id: string) {
-  await db.delete(newsComments).where(eq(newsComments.id, id));
+  const actor = await requireCommunityUser();
+  const [removed] = await db
+    .delete(newsComments)
+    .where(
+      and(
+        eq(newsComments.id, id),
+        isStaff(actor) ? undefined : eq(newsComments.userId, actor.id),
+      ),
+    )
+    .returning({ id: newsComments.id });
+  if (!removed) throw Error("Нет доступа");
   revalidatePath(`/news`);
   return { success: true };
 }
 
 export async function getNavbarNewsData() {
   const latestArticle = await db.query.news.findFirst({
-    where: eq(news.isPublished, true),
+    columns: { title: true, imageUrl: true, slug: true },
+    where: published,
     orderBy: [desc(news.createdAt)],
   });
   const categories = await db.query.newsCategories.findMany({
@@ -306,6 +338,7 @@ export async function createNewsCategory(data: {
   description?: string;
   icon?: string;
 }) {
+  await requireStaff();
   await db.insert(newsCategories).values({
     ...data,
     slug: transliterate(data.name).replace(/[^a-z0-9]+/g, "-"),
@@ -315,6 +348,7 @@ export async function createNewsCategory(data: {
 }
 
 export async function deleteNewsCategory(id: string) {
+  await requireStaff();
   await db.delete(newsCategories).where(eq(newsCategories.id, id));
   revalidatePath("/dashboard/news");
   return { success: true };

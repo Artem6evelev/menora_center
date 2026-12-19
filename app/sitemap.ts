@@ -1,3 +1,5 @@
+import { publicAuthors, publicVideos } from "@/lib/public-authors";
+import { reportReadFailure } from "@/lib/public-content";
 import { MetadataRoute } from "next";
 import { getPublicNews } from "@/actions/news";
 import { getPublicEventsPaginated } from "@/actions/event";
@@ -13,6 +15,19 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // Это основные разделы сайта, они имеют самый высокий приоритет
   const staticRoutes: MetadataRoute.Sitemap = [
     { url: `${baseUrl}/kids`, changeFrequency: "weekly", priority: 0.8 },
+    ...["authors", "lessons"].map((path) => ({
+      url: `${baseUrl}/${path}`,
+      changeFrequency: "weekly" as const,
+      priority: 0.8,
+      alternates: {
+        languages: Object.fromEntries(
+          ["ru", "en", "he"].map((lang) => [
+            lang,
+            `${baseUrl}/${path}?lang=${lang}`,
+          ]),
+        ),
+      },
+    })),
     {
       url: `${baseUrl}`,
       lastModified: new Date(),
@@ -59,7 +74,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   try {
     // 2. ДИНАМИЧЕСКИЕ СТРАНИЦЫ ИЗ БАЗЫ ДАННЫХ (Параллельный запрос для скорости)
-    const [newsData, eventsData] = await Promise.all([
+    const [authors, lessons, newsData, eventsData] = await Promise.all([
+      publicAuthors(),
+      publicVideos(),
       getPublicNews(),
       getPublicEventsPaginated(1, 50), // Explicit public projection and publication guards.
     ]);
@@ -78,10 +95,24 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     );
 
     // Объединяем статику и динамику в один массив
-    const eventRoutes: MetadataRoute.Sitemap = eventsData.events.map(item => ({ url: `${baseUrl}/events/${item.event.id}`, changeFrequency: "weekly", priority: 0.8 }));
-    return [...staticRoutes, ...dynamicNewsRoutes, ...eventRoutes];
+    const eventRoutes: MetadataRoute.Sitemap = eventsData.events.map(
+      (item) => ({
+        url: `${baseUrl}/events/${item.event.id}`,
+        changeFrequency: "weekly",
+        priority: 0.8,
+      }),
+    );
+    return [
+      ...staticRoutes,
+      ...dynamicNewsRoutes,
+      ...eventRoutes,
+      ...authors.map((author) => ({
+        url: `${baseUrl}/authors/${encodeURIComponent(author.slug)}`,
+      })),
+      ...lessons.map((lesson) => ({ url: `${baseUrl}/lessons/${lesson.id}` })),
+    ];
   } catch (error) {
-    console.error("Ошибка генерации Sitemap:", error);
+    reportReadFailure("sitemap", error);
     // Если база данных недоступна, возвращаем хотя бы статические страницы (чтобы SEO не упало)
     return staticRoutes;
   }

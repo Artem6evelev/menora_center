@@ -32,6 +32,21 @@ export default function middleware(
   event: NextFetchEvent,
 ) {
   const path = request.nextUrl.pathname;
+  // Never let the shared optimizer cache an authenticated draft or an unpublished cover.
+  if (path === "/_next/image") {
+    const source = request.nextUrl.searchParams.get("url");
+    if (source) {
+      try {
+        const decoded = decodeURIComponent(new URL(source, request.url).pathname);
+        if (decoded.startsWith("/api/lessons/covers/")) {
+          return new NextResponse(null, { status: 404, headers: { "Cache-Control": "no-store" } });
+        }
+      } catch {
+        return new NextResponse(null, { status: 400 });
+      }
+    }
+    return NextResponse.next();
+  }
   if (path === "/kids" && request.nextUrl.searchParams.has("lang")) {
     const url = request.nextUrl.clone();
     url.searchParams.delete("lang");
@@ -55,5 +70,5 @@ export default function middleware(
 
 export const config = {
   // Защищаем все роуты, кроме статики и вебхуков бота
-  matcher: ["/((?!.*\\..*|_next|api/bot).*)", "/", "/(api|trpc)(.*)"],
+  matcher: ["/_next/image", "/((?!.*\\..*|_next|api/bot).*)", "/", "/(api|trpc)(.*)"],
 };

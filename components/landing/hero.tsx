@@ -30,11 +30,14 @@ export type CarouselItem = {
   iconName: string;
   color: string;
   image: string;
+  fallback?: string;
   link: string;
 };
 
 export const Hero = ({ items }: { items: CarouselItem[] }) => {
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [slide, setActiveIndex] = useState(0);
+  const [failedCovers, setFailedCovers] = useState<string[]>([]);
+  const activeIndex = slide < items.length ? slide : 0;
   const [isPaused, setIsPaused] = useState(false);
 
   const nextSlide = useCallback(() => {
@@ -42,12 +45,10 @@ export const Hero = ({ items }: { items: CarouselItem[] }) => {
   }, [items.length]);
 
   useEffect(() => {
-    if (!items || items.length === 0 || isPaused) return;
+    if (items.length < 2 || isPaused) return;
     const timer = setInterval(nextSlide, 5000);
     return () => clearInterval(timer);
   }, [items, isPaused, nextSlide]);
-
-  if (!items || items.length === 0) return null;
 
   return (
     <div className="relative min-h-[90vh] pt-32 pb-20 overflow-hidden bg-white dark:bg-neutral-950 flex items-center">
@@ -55,7 +56,7 @@ export const Hero = ({ items }: { items: CarouselItem[] }) => {
 
       <div className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 md:px-10 relative z-10 flex flex-col lg:flex-row items-center justify-between gap-12 lg:gap-8">
         {/* ЛЕВАЯ ЧАСТЬ */}
-        <div className="w-full lg:w-[50%] flex flex-col items-start text-left z-20">
+        <div className={cn("w-full flex flex-col items-start text-left z-20", items.length ? "lg:w-[50%]" : "max-w-3xl mx-auto")}>
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
@@ -138,7 +139,7 @@ export const Hero = ({ items }: { items: CarouselItem[] }) => {
         </div>
 
         {/* ПРАВАЯ ЧАСТЬ (Карусель) */}
-        <div className="w-full lg:w-[45%] flex justify-center lg:justify-end perspective-1000 z-20 mt-10 lg:mt-0">
+        {items.length > 0 && <div className="w-full lg:w-[45%] flex justify-center lg:justify-end perspective-1000 z-20 mt-10 lg:mt-0">
           <motion.div
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
@@ -155,7 +156,11 @@ export const Hero = ({ items }: { items: CarouselItem[] }) => {
               if (offset < 0) offset += items.length;
 
               // 🔥 ПРОВЕРЯЕМ, ЯВЛЯЕТСЯ ЛИ ЭТО ОБЛОЖКОЙ YOUTUBE
-              const isYoutube = item.image.includes("youtube.com");
+              const video = item.iconName === "youtube";
+              const image = video
+                ? [item.image, item.fallback].find((url) => url && !failedCovers.includes(url)) || "/landing/morgen.webp"
+                : item.image;
+              const isYoutube = /^https:\/\/(?:i\.ytimg\.com|img\.youtube\.com)\//.test(image);
 
               return (
                 <Link
@@ -173,7 +178,13 @@ export const Hero = ({ items }: { items: CarouselItem[] }) => {
                   style={{ zIndex: items.length - offset }}
                 >
                   <Image
-                    src={item.image}
+                    src={image}
+                    unoptimized={video}
+                    referrerPolicy={video ? "no-referrer" : undefined}
+                    onError={() => {
+                      if (video && image !== "/landing/morgen.webp")
+                        setFailedCovers(previous => previous.includes(image) ? previous : [...previous, image]);
+                    }}
                     alt={item.title}
                     fill
                     priority={index === 0}
@@ -223,7 +234,7 @@ export const Hero = ({ items }: { items: CarouselItem[] }) => {
               ))}
             </div>
           </motion.div>
-        </div>
+        </div>}
       </div>
     </div>
   );

@@ -44,7 +44,7 @@ function source(file) {
       const stem = id.startsWith('@/') ? id.slice(2) : path.relative(root, path.resolve(path.dirname(full), id));
       for (const candidate of [stem, stem + '.ts', stem + '.tsx', stem + '/index.ts']) if (fs.existsSync(path.join(root, candidate)) && fs.statSync(path.join(root, candidate)).isFile()) return source(candidate);
     }
-    if (['zod', 'drizzle-orm', 'drizzle-orm/pg-core', 'node:crypto', 'svix'].includes(id)) return require(id);
+    if (['zod', 'drizzle-orm', 'drizzle-orm/pg-core', 'drizzle-orm/errors', 'node:crypto', 'svix'].includes(id)) return require(id);
     throw new Error('Blocked external import ' + id);
   }
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(full, 'utf8'), { compilerOptions: {
@@ -144,26 +144,32 @@ async function clerkEvent(type, id) {
         gender: 'male', affiliation: 'none', filterVersion: 2, filterCompletedAt: new Date(), isProfileComplete: false })),
       { id: 'father', email: 'father@example.invalid', gender: 'male', affiliation: 'maternal', filterVersion: 2, filterCompletedAt: new Date(), isProfileComplete: true, childrenData: [{ ...child, id: 'father-child', parentId: 'father' }] },
     ]);
-    await db.insert(schema.events).values([{ id: 'free', title: 'Synthetic free', isFree: true },{ id: 'paid', title: 'Synthetic paid', isFree: false, price: '100', childPrice: '25', paymentUrl: 'https://example.invalid/payment' }]);
+    await db.insert(schema.events).values([{ id: 'free', title: 'Synthetic free', isFree: true },{ id: 'paid', title: 'Synthetic paid', isFree: false, price: '100', childPrice: '25', paymentUrl: 'https://shutaf.im/donate/menorah_rishon?campaign=synthetic' }]);
     await db.insert(schema.eventParticipants).values({ id: 'historic-paid', eventId: 'paid', userId: 'legacy', status: 'paid', extraData: { family: { child_0: true } } });
     const profile = source('actions/community.ts'), drafts = source('actions/community-drafts.ts'), events = source('actions/event.ts');
     const policy = source('lib/community/policy.ts'), people = source('actions/user.ts'), messages = source('actions/notification.ts');
     const cookieName = source('lib/community/drafts.ts').draftCookieName;
-    await test('Old complete profile and active admin session both require fixed version2; direct event/admin calls deny', async () => {
-      actor = 'legacy'; assert.equal(policy.hasFilterProfile(await row(actor)), false); assert.equal(await events.getEventById('free'), null);
+    await test('Old profile can view a public event but cannot register or access CRM; staff access is independent of the questionnaire', async () => {
+      actor = 'legacy'; assert.equal(policy.hasFilterProfile(await row(actor)), false); assert.equal((await events.getEventById('free')).title,'Synthetic free');
+      const publicPaid=await events.getEventById('paid');
+      for(const key of ['paymentUrl','participants','userId','childrenData']) assert.ok(!Object.hasOwn(publicPaid,key));
+      await assert.rejects(people.getAllUsers());assert.equal((await events.registerForEvent('free',actor)).success,false);
       assert.equal((await events.registerForEvent('free', actor)).success, false);
-      actor = 'old-admin'; await assert.rejects(people.getAllUsers()); assert.equal((await row(actor)).role, 'admin');
+      actor = 'old-admin'; assert.ok(Array.isArray(await people.getAllUsers())); assert.equal((await row(actor)).role, 'admin');
       assert.equal(policy.communityAccess(await row(actor)).canRegisterSelf, false);
     });
     await test('Full questionnaire roundtrip: every field, explicit false and preserved omitted family/source', async () => {
       actor = 'legacy'; const result = await profile.saveCommunityProfile(actor, payload()); assert.equal(result.success, true);
-      assert.equal(result.redirectTo, '/dashboard/events'); const saved = await row(actor);
+      assert.equal(result.redirectTo, '/dashboard'); const saved = await row(actor);
       for (const field of ['firstName','lastName','phone','city','maritalStatus','spouseName','hasChildren','agreedToPrivacy','affiliation','gender']) assert.equal(saved[field], payload()[field]);
       assert.equal(saved.dateOfBirth.toISOString().slice(0,10), '1990-02-03'); assert.equal(saved.giyurStage, null);
       assert.equal(saved.childrenData[0].id, child.id); assert.equal(saved.source, 'Preserved source');
       assert.equal(saved.filterVersion, 2); assert.ok(saved.filterCompletedAt); assert.equal(saved.id, 'legacy');
       actor = null; actor = 'legacy'; assert.equal((await row(actor)).firstName, 'Persisted given');
-      actor = 'admin'; assert.equal((await people.getAllUsers()).find(x => x.id === 'legacy').spouseName, 'Persisted spouse');
+      actor='admin';
+      assert.equal('spouseName' in (await people.getAllUsers()).find(x=>x.id==='legacy'),false);
+      assert.equal('spouseName' in (await people.getUsersPaginated(1,100)).users.find(x=>x.id==='legacy'),false);
+      actor='super';assert.equal((await people.getUsersPaginated(1,100)).users.find(x=>x.id==='legacy').spouseName,'Persisted spouse');
     });
     await test('Explicit clear/list/false persist; stale revision and service-field injection reject', async () => {
       actor = 'legacy'; const old = await row(actor);
@@ -174,15 +180,17 @@ async function clerkEvent(type, id) {
       assert.equal((await profile.saveCommunityProfile(actor, { ...payload({ expectedRevision: saved.filterRevision }), filterVersion: 2, filterCompletedAt: new Date(), role: 'admin' })).success, false);
       assert.equal((await row(actor)).role, 'client'); assert.equal((await db.select().from(schema.eventParticipants).where(eq(schema.eventParticipants.id, 'historic-paid')))[0].status, 'paid');
     });
-    await test('Signed third branch completes filter independently of full form, preserves history and remains denied', async () => {
+    await test('Signed stop clears completion, preserves staff role and denies event registration', async () => {
       actor = 'old-admin'; const result = await profile.saveResourceChoice(actor, { affiliation: 'none', gender: 'male', expectedRevision: 0 });
-      assert.equal(result.success, true); assert.equal(policy.hasFilterProfile(await row(actor)), true); assert.equal(result.access.canRegisterSelf, false);
+      assert.equal(result.stopped,true);const stopped=await row(actor);
+      assert.equal(policy.hasFilterProfile(stopped),false);assert.equal(stopped.filterCompletedAt,null);
+      assert.equal(stopped.filterVersion,null);assert.equal(policy.communityAccess(stopped).canRegisterSelf,false);
       assert.equal((await row(actor)).role, 'admin'); assert.equal((await events.registerForEvent('free', actor)).success, false);
       assert.ok(Array.isArray(await people.getAllUsers()));
       actor = 'none'; assert.equal((await row(actor)).isProfileComplete, false); assert.equal(policy.hasFilterProfile(await row(actor)), true);
     });
     await test('CRM filters use three persisted categories and completion, never the historical status enum', async () => {
-      actor = 'admin'; const res = await people.getUsersPaginated(1, 100, '', { affiliation: 'maternal', filterCompletion: 'passed' });
+      actor = 'super'; const res = await people.getUsersPaginated(1, 100, '', { affiliation: 'maternal', filterCompletion: 'passed' });
       assert.ok(res.users.some(x => x.id === 'legacy')); assert.ok(res.users.every(x => x.affiliation === 'maternal' && x.filterVersion === 2 && x.filterCompletedAt));
       const required = await people.getUsersPaginated(1, 100, '', { filterCompletion: 'required' }); assert.equal(required.users.length, 0);
     });
@@ -200,7 +208,7 @@ async function clerkEvent(type, id) {
       assert.equal((await db.select().from(schema.communityRegistrationDrafts).where(eq(schema.communityRegistrationDrafts.id, attempt))).length, 1);
     });
     await test('Verified-identity seam consumes draft atomically, keeps one Clerk-ID profile and child ownership', async () => {
-      actor = 'new-google'; const result = await drafts.completeRegistrationDraft(attempt); assert.equal(result.success, true); assert.equal(result.redirectTo, '/dashboard/events');
+      actor = 'new-google'; const result = await drafts.completeRegistrationDraft(attempt); assert.equal(result.success, true); assert.equal(result.redirectTo, '/dashboard');
       const saved = await row(actor); assert.equal(saved.firstName, 'Persisted given'); assert.equal(saved.email, 'new-google@example.invalid');
       assert.equal(saved.childrenData[0].parentId, actor); assert.ok(saved.childrenData[0].id); assert.equal(saved.role, 'client');
       const [draft] = await db.select().from(schema.communityRegistrationDrafts).where(eq(schema.communityRegistrationDrafts.id, attempt));
@@ -226,16 +234,25 @@ async function clerkEvent(type, id) {
       assert.equal((await drafts.completeRegistrationDraft(second)).success, false); assert.equal((await row(actor)).firstName, 'Persisted given');
       const [pending] = await db.select().from(schema.communityRegistrationDrafts).where(eq(schema.communityRegistrationDrafts.id, second)); assert.equal(pending.consumedAt, null);
     });
-    await test('Explicit review and third-branch save consume the original draft atomically and deny another identity', async () => {
+    await test('Explicit review consumes the draft; none cannot complete or consume it; another identity is rejected', async () => {
       actor='review-account'; assert.equal((await profile.saveCommunityProfile(actor,payload())).success,true);
       for(const resource of [false,true]) {
         actor=null;browser='review-'+resource;const id=crypto.randomUUID();assert.equal((await drafts.prepareRegistrationDraft(payload(),id)).success,true);
         const copied=new Map(jar());actor='review-account';const before=await row(actor);
         assert.equal((await drafts.completeRegistrationDraft(id)).success,false);assert.equal((await row(actor)).filterRevision,before.filterRevision);
         const input=resource?{affiliation:'none',gender:'female',expectedRevision:before.filterRevision}:payload({firstName:'Explicit reviewed',expectedRevision:before.filterRevision});
-        const saved=await drafts.completeRegistrationDraft(id,input);assert.equal(saved.success,true);assert.equal(saved.access.canViewEvents,!resource);
+        const saved=await drafts.completeRegistrationDraft(id,input);assert.equal(saved.success,!resource);
+        if(resource){
+          assert.deepEqual(await row(actor),before);
+          assert.equal((await profile.saveResourceChoice(actor,input)).stopped,true);
+          assert.equal(policy.communityAccess(await row(actor)).canViewEvents,false);
+        }else assert.equal(saved.access.canViewEvents,true);
         const [draft]=await db.select().from(schema.communityRegistrationDrafts).where(eq(schema.communityRegistrationDrafts.id,id));
-        assert.equal(draft.ownerId,actor);assert.ok(draft.consumedAt);assert.deepEqual(draft.payload,{returnTo:'/dashboard/events'});
+        if(resource){
+          assert.equal(draft.consumedAt,null);assert.equal(draft.payload.ready,true);
+        }else{
+          assert.equal(draft.ownerId,actor);assert.ok(draft.consumedAt);assert.deepEqual(draft.payload,{returnTo:'/dashboard/events'});
+        }
         browser='review-other-'+resource;jars.set(browser,copied);actor='other';assert.equal((await drafts.completeRegistrationDraft(id)).success,false);
       }
     });
@@ -249,7 +266,10 @@ async function clerkEvent(type, id) {
       assert.equal((await row('new-google')).firstName, 'Persisted given'); assert.equal((await row('new-google')).filterVersion, 2);
       assert.equal((await clerkEvent('user.deleted', 'legacy')).status, 200); assert.ok((await row('legacy')).identityDisabledAt);
       assert.equal((await db.select().from(schema.eventParticipants).where(eq(schema.eventParticipants.id, 'historic-paid')))[0].status, 'paid');
-      actor = 'legacy'; assert.equal(await events.getEventById('free'), null);
+      actor = 'legacy'; assert.equal((await events.getEventById('free')).title,'Synthetic free');
+      const publicPaid=await events.getEventById('paid');
+      for(const key of ['paymentUrl','participants','userId','childrenData']) assert.ok(!Object.hasOwn(publicPaid,key));
+      await assert.rejects(people.getAllUsers());assert.equal((await events.registerForEvent('free',actor)).success,false);
       currentHeaders = new Headers(); assert.equal((await source('app/api/webhooks/clerk/route.ts').POST(new Request('http://synthetic.invalid', { method: 'POST', body: '{}' }))).status, 400);
     });
     await test('Private people/tags/chat/notification actions deny foreign IDs, guests, forged sender and ordinary bulk', async () => {
@@ -258,24 +278,30 @@ async function clerkEvent(type, id) {
       await assert.rejects(messages.getMyChatHistory('other')); await assert.rejects(messages.getNotificationHistory('other')); await assert.rejects(messages.getConversation('admin', 'other'));
       assert.equal((await messages.markAsRead('private-other')).success, false); assert.equal((await messages.deleteNotification('private-other')).success, false);
       assert.equal((await messages.sendBulkCrmMessages(['other'], 'forged')).success, false);
-      assert.equal((await messages.getMyChatHistory('none'))[0].message, 'OWN_MESSAGE');
+      await assert.rejects(messages.getMyChatHistory('none'));
+      actor='new-google';
+      await db.insert(schema.notifications).values({id:'private-allowed',userId:actor,message:'OWN_MESSAGE',title:'Synthetic',senderId:'admin'});
+      assert.equal((await messages.getMyChatHistory(actor))[0].message,'OWN_MESSAGE');
+      await assert.rejects(messages.getMyChatHistory('other'));
       actor = null; await assert.rejects(messages.getUserNotifications('none'));
       actor = 'admin'; assert.equal((await messages.createNotification('none', 'Synthetic', 'Allowed test message', '/dashboard', 'forged-user', 'crm_personal')).success, false);
       assert.ok((await messages.getNotificationHistory('other')).some(x => x.message === 'PRIVATE_OTHER_MESSAGE'));
     });
     await test('Public article/comments expose only public author fields; private task/admin getters require fresh staff', async () => {
-      await db.insert(schema.news).values({title:'Synthetic public article',slug:'synthetic-public',content:'Synthetic',authorId:'other',isPublished:true});
+      await db.insert(schema.news).values({title:'Synthetic public article',slug:'synthetic-public',content:'Synthetic',authorId:'other',isPublished:true,status:'published'});
       const article = await source('actions/news.ts').getNewsBySlug('synthetic-public');
       assert.ok(article.author); assert.equal(article.author.id,'other');
       for(const key of ['email','phone','gender','childrenData','affiliation','role']) assert.equal(key in article.author,false);
       await db.insert(schema.users).values({id:'unchecked-admin',email:'unchecked@example.invalid',role:'admin',filterVersion:1,isProfileComplete:true});
-      actor='unchecked-admin'; await assert.rejects(source('actions/kids.actions.ts').getKidsApplications());
+      actor='unchecked-admin';assert.ok(Array.isArray(await source('actions/kids.actions.ts').getKidsApplications()));
+      await db.update(schema.users).set({identityDisabledAt:new Date()}).where(eq(schema.users.id,actor));
+      await assert.rejects(source('actions/kids.actions.ts').getKidsApplications());
       actor='none'; await assert.rejects(source('actions/task.ts').getAllTasks());
       assert.equal((await source('actions/task.ts').updateTaskAction('unknown',{creatorId:'forged'})).success,false);
       await assert.rejects(source('actions/dashboard.ts').getDashboardStats());
       actor='admin'; assert.ok(Array.isArray(await source('actions/task.ts').getAllTasks()));
     });
-    await test('Bot settings deny ordinary/stale admin and arbitrary fields, update one known row only', async () => {
+    await test('Bot settings deny ordinary/disabled admin and arbitrary fields, update one known row only', async () => {
       const settings=source('actions/bot-settings.ts'),input={notificationGroupId:'-100123',eventsTopicId:'10',servicesTopicId:'20'};
       actor='none'; assert.equal((await settings.updateBotSettings(input)).success,false);
       actor='unchecked-admin'; assert.equal((await settings.updateBotSettings(input)).success,false);

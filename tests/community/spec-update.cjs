@@ -25,6 +25,7 @@ function source(file) {
   const sourceModule = { exports: {} }; cache.set(full, sourceModule);
   function localRequire(id) {
     if (id === 'server-only') return {};
+    if (id === 'react/jsx-runtime' || id === 'react') return require(id);
     if (id === '@supabase/supabase-js') return { createClient() { throw new Error('Storage unavailable in isolated test'); } };
     if (id === '@/lib/db') return { db };
     if (id === '@clerk/nextjs/server') return {
@@ -88,11 +89,13 @@ async function location(query) { try { await source('app/auth/complete/page.tsx'
   const profile=source('actions/community.ts'), progress=source('actions/community-progress.ts'), drafts=source('actions/community-drafts.ts');
   const children=source('actions/community-children.ts'), events=source('actions/event.ts'), policy=source('lib/community/policy.ts');
   const journey=source('lib/community/journey.ts');
-  await test('third branch needs no gender, preserves old data and completes filter without granting admission',async()=>{
-    actor='legacy';const result=await profile.saveResourceChoice(actor,{affiliation:'none',expectedRevision:0});assert.equal(result.success,true);
+  await test('third branch stops existing registration, preserves old data and never creates new accounts',async()=>{
+    actor='legacy';const result=await profile.saveResourceChoice(actor,{affiliation:'none',expectedRevision:0});assert.equal(result.stopped,true);
     const saved=await row(actor);assert.equal(saved.gender,'female');assert.equal(saved.city,'Historical free value');assert.equal(saved.childrenData[0].id,'old-child');
-    assert.equal(policy.hasFilterProfile(saved),true);assert.equal(policy.communityAccess(saved).canRegisterSelf,false);
-    actor='none-new'; assert.equal((await profile.saveResourceChoice(actor,{affiliation:'none',expectedRevision:0})).success,true);
+    assert.equal(policy.hasFilterProfile(saved),false);assert.equal(saved.filterVersion,null);assert.equal(saved.filterCompletedAt,null);assert.equal(policy.communityAccess(saved).canRegisterSelf,false);
+    actor='none-new';assert.equal((await profile.saveResourceChoice(actor,{affiliation:'none',expectedRevision:0})).stopped,false);
+    assert.equal(await row(actor),undefined);
+    await db.insert(schema.users).values({id:actor,email:actor+'@example.invalid',affiliation:'none',filterVersion:2,filterCompletedAt:new Date()});
     assert.equal((await row(actor)).gender,null);assert.equal(policy.hasFilterProfile(await row(actor)),true);
     assert.equal((await events.registerForEvent('event-a',actor)).success,false);
   });
@@ -104,7 +107,7 @@ async function location(query) { try { await source('app/auth/complete/page.tsx'
   await test('city IDs require a known canonical name; stale IDs, arbitrary city strings and foreign redirects fail',async()=>{
     actor='new-city';
     for(const data of [payload({cityId:null}),payload({cityId:'9999'}),payload({city:'Changed after selecting'}),payload({returnTo:'https://outside.invalid'})]) assert.equal((await profile.saveCommunityProfile(actor,data)).success,false);
-    const saved=await profile.saveCommunityProfile(actor,payload({returnTo:'/events/event-a'}));assert.equal(saved.success,true);assert.equal(saved.redirectTo,'/events/event-a');
+    const saved=await profile.saveCommunityProfile(actor,payload({returnTo:'/events/event-a'}));assert.equal(saved.success,true);assert.equal(saved.redirectTo,'/dashboard');
     assert.equal((await row(actor)).cityId,'8300');assert.equal((await row(actor)).city,'Ришон ле-Цион');
     assert.equal((await profile.saveCommunityProfile(actor,payload({expectedRevision:1,cityId:null}))).success,false);
   });
@@ -116,11 +119,11 @@ async function location(query) { try { await source('app/auth/complete/page.tsx'
     for(const query of ['Ришон-ле-Цион','ראשון לציון','RISHON LEZIYYON'])assert.equal(cities.searchLocalities(query)[0].id,'8300');
     assert.equal(cities.searchLocalities('thereisnosuchcity').length,0);
   });
-  await test('CRM filters on canonical locality ID and counts genderless completed resource profiles',async()=>{
-    actor='crm-admin';await db.insert(schema.users).values({id:actor,email:actor+'@example.invalid',role:'admin',affiliation:'none',filterVersion:2,filterCompletedAt:new Date()});
+  await test('CRM filters on canonical locality ID and categorizes historical genderless stopped profiles as partial',async()=>{
+    actor='crm-admin';await db.insert(schema.users).values({id:actor,email:actor+'@example.invalid',role:'superadmin',affiliation:'none',filterVersion:2,filterCompletedAt:new Date()});
     const people=source('actions/user.ts');const result=await people.getUsersPaginated(1,100,'',{cityId:'8300'});
     assert.ok(result.users.length);assert.ok(result.users.every(user=>user.cityId==='8300'));assert.ok(!result.users.some(user=>user.id==='legacy'));
-    const completed=await people.getUsersPaginated(1,100,'',{filterCompletion:'passed'});assert.ok(completed.users.some(user=>user.id==='none-new'));
+    const completed=await people.getUsersPaginated(1,100,'',{filterCompletion:'passed'});assert.ok(!completed.users.some(user=>user.id==='none-new'));assert.ok((await people.getUsersPaginated(1,100,'',{filterCompletion:'partial'})).users.some(user=>user.id==='none-new'));
   });
   await test('anonymous full draft rejects foreign existing child IDs and missing/invalid new child gender',async()=>{
     actor=null;browser='invalid-children';
@@ -145,11 +148,13 @@ async function location(query) { try { await source('app/auth/complete/page.tsx'
     assert.equal((await progress.saveRegistrationProgress(form,attempt)).success,false);
     browser='draft-tab';
   });
-  await test('draft data binds to authenticated Clerk ID, persists child gender and returns to its original event',async()=>{
+  await test('draft data binds to authenticated Clerk ID, persists child gender, retains original event context and returns to dashboard',async()=>{
     actor=null;const d=await source('lib/community/drafts.ts').readRegistrationDraft(attempt,null);
     assert.equal((await drafts.prepareRegistrationDraft(payload({hasChildren:true,childrenData:d.payload.form.childrenData}),attempt,'/events/event-b')).success,true);
-    actor='oauth-new';assert.equal(await location({draft:attempt}),'/register?resume=1&draft='+attempt);
-    const saved=await drafts.completeRegistrationDraft(attempt);assert.equal(saved.success,true);assert.equal(saved.redirectTo,'/events/event-a');
+    actor='oauth-new';
+    const finish=await source('app/auth/complete/page.tsx').default({searchParams:Promise.resolve({draft:attempt})});
+    assert.equal(finish.props.draftId,attempt);assert.equal(finish.type,source('components/community/finish-registration.tsx').default);
+    const saved=await drafts.completeRegistrationDraft(attempt);assert.equal(saved.success,true);assert.equal(saved.redirectTo,'/dashboard');
     const u=await row(actor);assert.equal(u.childrenData[0].gender,'female');assert.equal(u.childrenData[0].affiliation,undefined);assert.equal(u.childrenData[0].parentId,actor);assert.ok(u.childrenData[0].id);assert.equal(u.cityId,'8300');
     assert.equal((await db.select().from(schema.users).where(eq(schema.users.id,actor))).length,1);
     actor='different-account';assert.equal((await drafts.completeRegistrationDraft(attempt)).success,false);
@@ -163,7 +168,7 @@ async function location(query) { try { await source('app/auth/complete/page.tsx'
     const after=(await db.select().from(schema.communityRegistrationDrafts).where(eq(schema.communityRegistrationDrafts.id,id)))[0];
     assert.deepEqual(after.payload,before.payload);
     actor='other-owner';assert.equal((await drafts.completeRegistrationDraft(id)).success,false);
-    actor='bound-owner';const saved=await drafts.completeRegistrationDraft(id);assert.equal(saved.success,true);assert.equal(saved.redirectTo,'/events/event-a');assert.equal((await row(actor)).childrenData.length,1);
+    actor='bound-owner';const saved=await drafts.completeRegistrationDraft(id);assert.equal(saved.success,true);assert.equal(saved.redirectTo,'/dashboard');assert.equal((await row(actor)).childrenData.length,1);
   });
   await test('editing and deleting existing child preserves ID, paid ticket and immutable historical snapshot',async()=>{
     actor='legacy';const old=(await row(actor)).childrenData[0];
@@ -177,28 +182,31 @@ async function location(query) { try { await source('app/auth/complete/page.tsx'
     actor='new-city';assert.equal((await children.saveOwnChildren([{name:'No gender',dateOfBirth:'2020-01-01'}])).success,false);
     assert.equal((await children.saveOwnChildren([child({id:'foreign-id'})])).success,false);
     for(const [id,gender,stage] of [['father','male','completed'],['unknown-stage','female',null],['advanced-stage','female','advanced']]){
-      actor=id;await db.insert(schema.users).values({id,email:id+'@example.invalid',affiliation:'giyur',gender,giyurStage:stage,filterVersion:2,filterCompletedAt:new Date(),isProfileComplete:true,childrenData:[{id:id+'-old',name:'Kept child',dateOfBirth:'2020-01-01'}]});
-      assert.equal((await events.registerForEvent('event-a',actor)).success,true);
+      actor=id;await db.insert(schema.users).values({id,email:id+'@example.invalid',firstName:'Synthetic',lastName:'Member',phone:'+972501234567',dateOfBirth:new Date('1990-02-03'),city:'Ришон ле-Цион',cityId:'8300',maritalStatus:'single',agreedToPrivacy:true,affiliation:'giyur',gender,giyurStage:stage,filterVersion:2,filterCompletedAt:new Date(),isProfileComplete:true,childrenData:[{id:id+'-old',name:'Kept child',dateOfBirth:'2020-01-01'}]});
+      assert.equal((await events.registerForEvent('event-a',actor)).success,stage!==null);
       assert.equal((await events.registerForEvent('event-b',actor,null,{childIds:[id+'-old']})).success,false);
       assert.equal((await children.saveOwnChildren([child()])).success,false);
-      assert.equal((await profile.saveCommunityProfile(actor,payload({affiliation:'giyur',gender,giyurStage:'completed'}))).success,true);assert.equal((await row(actor)).giyurStage,stage);
+      assert.equal((await profile.saveCommunityProfile(actor,payload({affiliation:'giyur',gender}))).success,false);
+      assert.equal((await row(actor)).giyurStage,stage);
+      if(stage) assert.equal((await profile.saveCommunityProfile(actor,payload({affiliation:'giyur',gender,giyurStage:stage}))).success,true);
+      assert.equal((await row(actor)).giyurStage,stage);
     }
-    actor='unknown-stage';assert.equal((await profile.saveGiyurStage({stage:'completed',expectedRevision:1})).success,true);
+    actor='unknown-stage';assert.equal((await profile.saveGiyurStage({stage:'completed',expectedRevision:0})).success,true);
     assert.equal((await children.saveOwnChildren([child()])).success,true);
   });
-  await test('current member returns directly, old member completes filter and returns to the same event',async()=>{
-    browser='current';actor='new-city';let id=crypto.randomUUID();assert.equal((await progress.ensureRegistrationAttempt(id,'/events/event-b')).success,true);assert.equal(await location({draft:id}),'/events/event-b');
+  await test('current member goes to dashboard, old member first completes mandatory form with the same event context',async()=>{
+    browser='current';actor='new-city';let id=crypto.randomUUID();assert.equal((await progress.ensureRegistrationAttempt(id,'/events/event-b')).success,true);assert.equal(await location({draft:id}),'/dashboard');
     browser='old';actor=null;id=crypto.randomUUID();assert.equal((await progress.ensureRegistrationAttempt(id,'/events/event-a')).success,true);
     actor='old-member';await db.insert(schema.users).values({id:actor,email:actor+'@example.invalid',filterVersion:1,isProfileComplete:true});
     assert.equal(await location({draft:id}),'/register?returnTo=%2Fevents%2Fevent-a&draft='+id);
-    const saved=await drafts.completeRegistrationDraft(id,payload());assert.equal(saved.success,true);assert.equal(saved.redirectTo,'/events/event-a');
+    const saved=await drafts.completeRegistrationDraft(id,payload());assert.equal(saved.success,true);assert.equal(saved.redirectTo,'/dashboard');
   });
   await test('parallel tabs keep separate targets; event titles/return destinations do not disclose hidden data',async()=>{
     actor=null;browser='parallel';const a=crypto.randomUUID(),b=crypto.randomUUID();await progress.ensureRegistrationAttempt(a,'/events/event-a');await progress.ensureRegistrationAttempt(b,'/events/event-b');
     assert.equal((await journey.readJourney({draft:a,returnTo:'/events/event-b'},null)).target,'/events/event-a');assert.equal((await journey.readJourney({draft:b},null)).target,'/events/event-b');
     const target=source('lib/community/event-return.ts');assert.equal(await target.publicEventTitle('event-a'),'Approved real database title');assert.equal(await target.publicEventTitle('event-hidden'),null);
     assert.equal(await target.eventDestination('/events/deleted'),'/dashboard/events?notice=event-unavailable');assert.equal(await target.eventDestination('//outside.invalid'),'/dashboard/events');
-    actor='none-new';assert.equal(await location({draft:a}),'/register?result=resources');
+    actor='none-new';assert.equal(await location({draft:a}),'/register?returnTo=%2Fevents%2Fevent-a&draft='+a);
   });
   fs.writeFileSync(path.join(output,'spec-results.json'),JSON.stringify({database:'isolated PGlite, real SQL/Drizzle/actions',identity:'mock Clerk',checks},null,2)+'\n');
   await pg.close(); console.log(checks.length+'/'+checks.length+' spec checks passed');

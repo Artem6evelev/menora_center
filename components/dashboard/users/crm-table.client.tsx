@@ -1,4 +1,5 @@
 "use client";
+import NextImage from "next/image";
 import CityPicker from "@/components/community/city-picker";
 
 import { useState, useEffect } from "react";
@@ -23,15 +24,19 @@ import BulkMessageModal from "./bulk-message-modal";
 import { motion, AnimatePresence, easeInOut } from "framer-motion";
 import { cn } from "@/lib/utils";
 import dayjs from "dayjs";
-import { AFFILIATIONS, AFFILIATION_LABELS, hasFilterProfile } from "@/lib/community/policy";
+import { Badge } from "@/components/badge";
+import {questionnaireLabel, type Locale, translate} from "@/lib/locale";
+import { AFFILIATIONS, AFFILIATION_LABELS } from "@/lib/community/policy";
 
 export default function CrmTableClient({
   initialData,
-  currentUserRole,
+  currentUserRole, lang = "ru",
 }: {
   initialData: any;
-  currentUserRole: string;
+  currentUserRole: string; lang?: Locale;
 }) {
+  const t = translate(lang);
+  const detailed=currentUserRole==="superadmin";
   const [cityFilterText, setCityFilterText] = useState("");
   const [data, setData] = useState(initialData.users);
   const [page, setPage] = useState(1);
@@ -111,7 +116,7 @@ export default function CrmTableClient({
   return (
     <div className="max-w-[1400px] mx-auto w-full pb-32 relative min-h-[80vh]">
       {/* HEADER */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6 mb-8">
+      <div className="flex flex-col md:flex-row md:flex-wrap justify-between items-start md:items-center gap-6 mb-8">
         <motion.div
           initial={{ opacity: 0, x: -20 }}
           animate={{ opacity: 1, x: 0 }}
@@ -189,7 +194,7 @@ export default function CrmTableClient({
           >
             <div className="bg-white/80 dark:bg-neutral-900/80 backdrop-blur-2xl p-6 rounded-3xl border border-neutral-200/50 dark:border-neutral-800/50 shadow-sm flex flex-wrap gap-4 items-end">
               <div className="flex flex-col gap-1.5 min-w-[180px] flex-1"><label htmlFor="crm-city" className="text-xs font-bold">Город</label><CityPicker id="crm-city" required={false} value={cityFilterText} cityId={activeFilters.cityId} onChange={(name, id) => { setCityFilterText(name); setFilter('cityId', id || ''); setPage(1); }} /></div>
-              <div className="flex flex-col gap-1.5 min-w-[200px] flex-1">
+              {detailed&&<div className="flex flex-col gap-1.5 min-w-[200px] flex-1">
                 <label htmlFor="crm-filter-affiliation" className="text-[10px] font-black uppercase tracking-widest text-neutral-400">
                   Связь с еврейством
                 </label>
@@ -205,15 +210,15 @@ export default function CrmTableClient({
                   <option value="">Все категории</option>
                   {AFFILIATIONS.map(value => <option key={value} value={value}>{AFFILIATION_LABELS[value]}</option>)}
                 </select>
-              </div>
+              </div>}
 
               <div className="flex flex-col gap-1.5 min-w-[180px] flex-1">
-                <label htmlFor="crm-filter-completion" className="text-xs font-bold">Актуальный фильтр</label>
+                <label htmlFor="crm-filter-completion" className="text-xs font-bold">{t("Анкета", "Questionnaire", "שאלון")}</label>
                 <select id="crm-filter-completion" value={activeFilters.filterCompletion} onChange={e => { setFilter("filterCompletion", e.target.value); setPage(1); }} className="w-full p-3 bg-neutral-100 dark:bg-neutral-950 border rounded-xl">
-                  <option value="">Все</option><option value="passed">Пройден</option><option value="required">Новый фильтр не пройден</option>
+                  <option value="">{t("Все пользователи", "All users", "כל המשתמשים")}</option>{["passed","required","partial","outdated"].map(key=><option key={key} value={key}>{questionnaireLabel(key, lang)}</option>)}
                 </select>
               </div>
-              <div className="flex flex-col gap-1.5 min-w-[150px] flex-1">
+              {detailed&&<><div className="flex flex-col gap-1.5 min-w-[150px] flex-1">
                 <label className="text-[10px] font-black uppercase tracking-widest text-neutral-400">
                   Семья
                 </label>
@@ -248,7 +253,7 @@ export default function CrmTableClient({
                   <option value="yes">Есть дети</option>
                   <option value="no">Нет детей</option>
                 </select>
-              </div>
+              </div></>}
 
               <button
                 onClick={() => { clearFilters(); setCityFilterText(""); }}
@@ -328,7 +333,7 @@ export default function CrmTableClient({
                         className="flex items-center gap-4 cursor-pointer"
                         onClick={() => openSlider(user.id)}
                       >
-                        <img
+                        <NextImage unoptimized width={64} height={64}
                           src={user.imageUrl || "/default-avatar.svg"}
                           alt=""
                           className="w-12 h-12 rounded-full object-cover bg-neutral-100 dark:border-neutral-700"
@@ -376,7 +381,7 @@ export default function CrmTableClient({
                     </td>
 
                     <td className="py-4 px-4">
-                      <span
+                      {detailed&&<span
                         className={cn(
                           "text-[10px] px-3 py-1.5 rounded-lg font-black uppercase tracking-widest",
                           user.affiliation
@@ -385,8 +390,8 @@ export default function CrmTableClient({
                         )}
                       >
                         {AFFILIATION_LABELS[user.affiliation as keyof typeof AFFILIATION_LABELS] || "Не указан"}
-                      </span>
-                      <p className="text-xs mt-2">{hasFilterProfile(user) ? "Актуальный фильтр пройден" : "Новый фильтр не пройден"}</p>
+                      </span>}
+                      <div className="mt-2" lang={lang} dir={lang === "he" ? "rtl" : "ltr"}><Badge type="button" disabled>{questionnaireLabel(user.questionnaireStatus, lang)}</Badge></div>
                       {user.affiliation === "giyur" && <p className="text-xs mt-1">{user.giyurStage === "completed" ? "Гиюр завершён" : user.giyurStage === "advanced" ? "Продвинутый этап" : "Этап не уточнён"}</p>}
                     </td>
 
@@ -516,7 +521,7 @@ export default function CrmTableClient({
           </motion.div>
         )}
       </AnimatePresence>
-      <UserSlider users={data} />
+      <UserSlider users={data} lang={lang} />
       <BulkMessageModal />
     </div>
   );

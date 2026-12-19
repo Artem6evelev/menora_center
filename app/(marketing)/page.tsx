@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
-import { currentCommunityUser } from "@/lib/community/server";
-import { communityAccess } from "@/lib/community/policy";
+import { readPublic } from "@/lib/public-content";
 import { auth } from "@clerk/nextjs/server";
 import { getPublicNews } from "@/actions/news";
 import { getPublicEventsPaginated } from "@/actions/event";
-import { getVideos } from "@/actions/video"; // <-- ИМПОРТ ВИДЕО
+import { thumbnail } from "@/lib/media";
+import { publicVideos } from "@/lib/public-authors";
 
 import { Container } from "@/components/container";
 import { Hero, CarouselItem } from "@/components/landing/hero";
@@ -46,32 +46,15 @@ export const metadata: Metadata = {
 
 export const revalidate = 60;
 
-// Утилита для извлечения обложки из YouTube
-const getYoutubeThumbnail = (url: string) => {
-  if (!url)
-    return "https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=800&q=80";
-  try {
-    const match = url.match(
-      /(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/))([^?&/]+)/,
-    );
-    const id = match?.[1]?.length === 11 ? match[1] : null;
-    return id
-      ? `https://img.youtube.com/vi/${id}/hqdefault.jpg`
-      : "https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=800&q=80";
-  } catch {
-    return "https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=800&q=80";
-  }
-};
-
 export default async function Home() {
   const { userId } = await auth();
   const canViewEvents = true;
 
   // 1. ПАРАЛЛЕЛЬНО ЗАПРАШИВАЕМ 3 ТИПА ДАННЫХ
-  const [allNews, eventsData, videosData] = await Promise.all([
-    getPublicNews(),
+  const [allNews = [], eventsData, videosData] = await Promise.all([
+    readPublic("news", getPublicNews),
     getPublicEventsPaginated(1, 3, null),
-    getVideos(),
+    readPublic("videos", publicVideos),
   ]);
 
   const upcomingEvents = eventsData?.events || [];
@@ -130,8 +113,9 @@ export default async function Home() {
           date: latestVideos[0].speaker || "Урок Торы",
           iconName: "youtube",
           color: "bg-red-500",
-          image: getYoutubeThumbnail(latestVideos[0].link),
-          link: "/lessons",
+          image: latestVideos[0].imageUrl,
+          fallback: thumbnail(latestVideos[0].youtubeId),
+          link: `/lessons/${latestVideos[0].id}`,
         }
       : null;
 
@@ -185,7 +169,9 @@ export default async function Home() {
       {/* Основной контент страницы */}
       <Container className="flex flex-col items-center justify-between relative z-10">
         <Features />
-        {canViewEvents && <UpcomingEvents events={upcomingEvents} userId={userId} />}
+        {canViewEvents && (
+          <UpcomingEvents events={upcomingEvents} userId={userId} />
+        )}
         <ServicesSection />
         <GridFeatures />
       </Container>

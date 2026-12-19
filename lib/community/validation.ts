@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AFFILIATIONS, communityAccess, FILTER_VERSION } from "./policy";
+import { AFFILIATIONS, affiliationMessage, communityAccess, FILTER_VERSION, eventReturnTo } from "./policy";
 const dateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Укажите дату").refine(value => {
   const date = new Date(value + "T00:00:00Z");
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value && date <= new Date();
@@ -11,9 +11,10 @@ export const childInput = z.object({
   gender: z.enum(["male", "female"]).nullable().optional(),
   draftId: z.string().uuid().optional(),
 }).strict();
-const returnTo = z.string().max(500).regex(/^\/(?:events\/[A-Za-z0-9_-]+|dashboard\/(?:events|kids))$/).optional();
+const returnTo = z.string().max(500).refine(value => eventReturnTo(value)===value).optional();
+export { affiliationMessage };
 export const filterInput = z.object({
-  affiliation: z.enum(AFFILIATIONS), gender: z.enum(["male", "female"]).optional(), returnTo,
+  affiliation: z.enum(AFFILIATIONS, { errorMap: () => ({message: affiliationMessage}) }), gender: z.enum(["male", "female"]).optional(), returnTo,
   expectedRevision: z.number().int().nonnegative(),
 }).strict();
 export const fullProfileInput = z.object({
@@ -31,17 +32,12 @@ export const fullProfileInput = z.object({
 }).strict().superRefine((value, ctx) => {
   if (value.hasChildren && communityAccess({ ...value, filterVersion: FILTER_VERSION, filterCompletedAt: new Date(), isProfileComplete: true }).canManageChildren && !value.childrenData?.length) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["childrenData"], message: "Добавьте данные ребёнка или снимите отметку «Есть дети»" });
   if (!value.hasChildren && value.childrenData?.length) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["childrenData"], message: "Скрытый блок детей не отправляется при ответе «Нет»" });
+  if (value.affiliation === "giyur" && !value.giyurStage) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["giyurStage"], message: "Укажите этап гиюра" });
   if (value.affiliation !== "giyur" && value.giyurStage) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["giyurStage"], message: "Уточнение этапа относится только к гиюру" });
-  if (value.affiliation === "none") ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Для обычного профиля используйте форму без изменения религиозного статуса" });
+  if (value.affiliation === "none") ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Регистрация в личном кабинете недоступна" });
   if (value.maritalStatus === "married" && !value.spouseName?.trim()) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["spouseName"], message: "Укажите имя супруга или супруги" });
 });
 export type ProfileInput = z.infer<typeof fullProfileInput>;
-// An open-event profile collects ordinary required fields, without inventing or
-// requiring a religious category or completing the restricted-event filter.
-export const openEventProfileInput = fullProfileInput.innerType().omit({ affiliation: true, giyurStage: true }).superRefine((value, ctx) => {
-  if (value.maritalStatus === "married" && !value.spouseName?.trim()) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["spouseName"], message: "Укажите имя супруга или супруги" });
-  if (!value.hasChildren && value.childrenData?.length) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["childrenData"], message: "Скрытый блок детей не отправляется" });
-});
 export const registrationInput = z.object({
   family: z.record(z.boolean()).default({ self: true }),
   childIds: z.array(z.string().min(1).max(150)).max(20).optional(),

@@ -3,7 +3,8 @@
 import { db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
 import { and, eq } from "drizzle-orm";
-import { AFFILIATIONS, FILTER_VERSION } from "@/lib/community/policy";
+import { questionnaireStatus } from "@/lib/community/questionnaire";
+import { AFFILIATIONS } from "@/lib/community/policy";
 import { z } from "zod";
 import { localityById } from "@/lib/community/cities";
 import { saveCommunityProfile } from "./community";
@@ -16,7 +17,7 @@ import { desc, ilike, or, sql } from "drizzle-orm";
 
 export async function getAllUsers() {
   await requireStaff();
-  return await db.select().from(users);
+  return db.select({id:users.id,email:users.email,firstName:users.firstName,lastName:users.lastName,imageUrl:users.imageUrl,role:users.role}).from(users);
 }
 
 export async function updateUserRoleAction(userId: string, newRole: string) {
@@ -39,8 +40,18 @@ export async function getUsersPaginated(
     hasChildren?: string;
   },
 ) {
-  await requireStaff();
+  const actor=await requireStaff();
+  const detailed=actor.role==="superadmin";
+  function present(p:typeof users.$inferSelect){
+    const status=questionnaireStatus(p);
+    const {id,role,firstName,lastName,phone,email,city,tags,imageUrl,createdAt}=p;
+    const base={id,role,firstName,lastName,phone,email,city,tags,imageUrl,createdAt,questionnaireStatus:status};
+    return detailed?{...p,...base}:base;
+  }
   try {
+    if(!detailed&&(filters?.affiliation||filters?.maritalStatus||filters?.hasChildren)) throw Error("Restricted filter");
+    z.number().int().min(1).max(100).parse(limit);
+    z.number().int().positive().parse(page);
     const offset = (page - 1) * limit;
 
     // Собираем все условия в массив
@@ -69,11 +80,6 @@ export async function getUsersPaginated(
       const value = z.enum(AFFILIATIONS).parse(filters.affiliation);
       allConditions.push(eq(users.affiliation, value));
     }
-    if (filters?.filterCompletion) {
-      const value = z.enum(["passed", "required"]).parse(filters.filterCompletion);
-      const passed = sql`coalesce((${users.filterVersion} = ${FILTER_VERSION} and ${users.filterCompletedAt} is not null and ${users.affiliation} in ('maternal','giyur','none') and (${users.affiliation} = 'none' or ${users.gender} in ('male','female'))),false)`;
-      allConditions.push(value === "passed" ? passed : sql`not (${passed})`);
-    }
     if (filters?.maritalStatus) {
       allConditions.push(eq(users.maritalStatus, filters.maritalStatus));
     }
@@ -85,6 +91,23 @@ export async function getUsersPaginated(
     // Объединяем все условия через AND (чтобы работали все вместе)
     const finalCondition =
       allConditions.length > 0 ? and(...allConditions) : undefined;
+
+    // Reuse the same branch validator before pagination. Keep memory bounded for large directories.
+    if(filters?.filterCompletion) {
+      const target=z.enum(["passed","required","partial","outdated"]).parse(filters.filterCompletion);
+      const result: ReturnType<typeof present>[]=[];
+      let total=0;
+      for(let start=0;;start+=250){
+        const batch=await db.select().from(users).where(finalCondition).orderBy(desc(users.createdAt), users.id).limit(250).offset(start);
+        for(const person of batch){
+          if(questionnaireStatus(person)!==target) continue;
+          if(total>=offset && total<offset+limit) result.push(present(person));
+          total++;
+        }
+        if(batch.length<250) break;
+      }
+      return {users:result,totalPages:Math.ceil(total/limit),totalUsers:total};
+    }
 
     const data = await db
       .select()
@@ -102,13 +125,13 @@ export async function getUsersPaginated(
     const totalUsers = Number(totalCountResult[0].count);
 
     return {
-      users: data,
+      users: data.map(present),
       totalPages: Math.ceil(totalUsers / limit),
       totalUsers,
     };
   } catch (error) {
-    console.error("Ошибка при получении пользователей:", error);
-    return { users: [], totalPages: 0, totalUsers: 0 };
+    console.error("[crm] Не удалось загрузить пользователей", error instanceof z.ZodError ? "validation" : "query");
+    throw new Error("Не удалось загрузить список пользователей");
   }
 }
 

@@ -1,3 +1,4 @@
+import { needsEventProfile } from "./open-profile";
 import { communityAccess, hasFilterProfile, type CommunityProfile } from "@/lib/community/policy";
 
 export const INTAKE_CHOICES = ["maternal", "giyur", "other_giyur", "roots", "none"] as const;
@@ -17,8 +18,7 @@ export function isPublicEvent(event: EventRules | null | undefined): boolean {
 export function evaluateEventEligibility(event: EventRules, profile?: CommunityProfile | null, intake?: IntakeChoice | null) {
   const current = hasFilterProfile(profile);
   const access = communityAccess(profile);
-  const base = { authenticationRequired: !profile, profileRequired: !profile?.isProfileComplete ||
-      (event.admissionPolicy !== "open" && !current) || !["male", "female"].includes(profile?.gender ?? ""),
+  const base = { authenticationRequired: !profile, profileRequired: needsEventProfile(profile),
     needsStatusQuestion: event.admissionPolicy !== "open" && !current && !intake };
   const result = (decision: "eligible" | "needs_review" | "not_eligible", reason: string) => ({ ...base, decision, reason });
   if (!isPublicEvent(event) || profile?.identityDisabledAt) return result("not_eligible", "unavailable");

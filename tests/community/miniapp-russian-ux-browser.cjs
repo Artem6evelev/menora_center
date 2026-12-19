@@ -1,8 +1,8 @@
 /* Real local UI/API/SQL; synthetic SDK/identity and external-app/clipboard adapters. */
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-const {chromium}=require('/tmp/menora-browser-runtime/node_modules/playwright');
+const {chromium}=require('playwright');
 const {installSdk}=require('./miniapp-ui-sdk.cjs');
-const base='http://127.0.0.1:3342',out=process.env.COMMUNITY_TEST_OUTPUT||'/tmp/menora-russian-ux-evidence/russian-ux-browser';
+const { base, out, chooseStage, stopped } = require('./miniapp-questionnaire.cjs');
 const checks=[],errors=[],shots=[];let browser,id=789500;
 const phone='+972 50 670 0779',url='https://wa.me/972506700779?text='+encodeURIComponent('Шалом! Пишу из приложения Menorah Center.');
 async function test(name,run){await run();checks.push({name,status:'PASS'});console.log('PASS '+name);}
@@ -40,7 +40,7 @@ async function contact(page){const link=page.locator('[data-miniapp-contact] > a
     await test(language+' Telegram/device and legacy browser locale cannot change new onboarding from Russian',async()=>{
       const{context,page}=await setup({language});try{
         await page.locator('[data-screen=filter]').waitFor();await russian(page);await page.getByRole('button',{name:'Продолжить',exact:true}).waitFor();
-        await page.locator('[name=affiliation][value=giyur]').check();await page.locator('[name=gender][value=male]').check();await page.locator('button[type=submit]').click();await page.locator('[data-screen=profile]').waitFor();
+        await page.locator('[name=affiliation][value=giyur]').check();await page.locator('[name=gender][value=male]').check();await chooseStage(page);await page.locator('button[type=submit]').click();await page.locator('[data-screen=profile]').waitFor();
         await page.getByRole('button',{name:'Сохранить анкету',exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'Изменить ответы',exact:true}).count(),1);await russian(page);
         await page.reload();await page.locator('[data-screen=profile]').waitFor();await russian(page);assert.equal(await page.locator('[name=giyurStage]').count(),0);
       }finally{await context.close();}
@@ -72,7 +72,13 @@ async function contact(page){const link=page.locator('[data-miniapp-contact] > a
   });
   for(const state of ['resources','outside'])await test(state+' recovery contact also uses WhatsApp and Russian copy',async()=>{
     const{context,page}=await setup({kind:state==='resources'?state:undefined,outside:state==='outside'});try{
-      await page.locator('[data-screen='+state+']').waitFor();await contact(page);assert.deepEqual(await page.evaluate(()=>window.__miniappFixture.calls.links),[url]);await russian(page);assert.equal(await page.locator('[data-event-detail]').count(),0);
+      await page.locator('[data-screen='+state+']').waitFor();if(state==='resources'){
+        await stopped(page);
+        const admin=page.getByRole('link',{name:'Связаться с администратором'});
+        assert.equal(await admin.getAttribute('href'),url);
+        assert.equal(await admin.getAttribute('rel'),'noopener noreferrer');
+      }else{await contact(page);assert.deepEqual(await page.evaluate(()=>window.__miniappFixture.calls.links),[url]);}
+      await russian(page);assert.equal(await page.locator('[data-event-detail]').count(),0);
     }finally{await context.close();}
   });
   assert.deepEqual(errors,[]);console.log('TOTAL '+checks.length+' PASS');

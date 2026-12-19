@@ -1,5 +1,7 @@
 import { requireDashboardFilter } from "@/lib/community/server";
-import { auth } from "@clerk/nextjs/server";
+import { isStaff } from "@/lib/community/policy";
+import { mediaReady } from "@/lib/media-write";
+import { Avatar, MediaUnavailable } from "@/components/dashboard/media-ui";
 import { db } from "@/lib/db";
 import { authorProfiles } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
@@ -8,31 +10,57 @@ import { createProfile } from "@/actions/authors.actions";
 import { getAuthorContent } from "@/actions/moderation.actions";
 import AuthorProfileForm from "@/components/dashboard/AuthorProfileForm";
 import AuthorContentList from "@/components/dashboard/AuthorContentList";
-import { PenTool, Newspaper, Video, AlertCircle, Lock } from "lucide-react";
+import { Newspaper, Video, AlertCircle, Lock } from "lucide-react";
 import Link from "next/link";
 
 export default async function AuthorCabinetPage({
   searchParams,
 }: {
-  // 🔥 Обновленная типизация для Next.js 15+
   searchParams: Promise<{ tab?: string }>;
 }) {
-  await requireDashboardFilter();
-  const { userId } = await auth();
-  if (!userId) redirect("/sign-in");
-
-  // 🔥 Обязательный await для searchParams в новых версиях Next.js
-  const resolvedSearchParams = await searchParams;
-  const urlTab = resolvedSearchParams?.tab || "profile";
-
-  let profile = await db.query.authorProfiles.findFirst({
+  const actor = await requireDashboardFilter();
+  if (actor.role !== "author" && !isStaff(actor)) redirect("/dashboard");
+  if (!(await mediaReady())) return <MediaUnavailable />;
+  const { id: userId } = actor;
+  const { tab } = await searchParams;
+  const urlTab = tab === "articles" || tab === "videos" ? tab : "profile";
+  const profile = await db.query.authorProfiles.findFirst({
     where: eq(authorProfiles.userId, userId),
-    with: { user: true },
   });
 
-  if (!profile) {
+  async function provisionSpeaker() {
+    "use server";
     await createProfile(userId);
     redirect("/dashboard/author-profile");
+  }
+
+  if (!profile) {
+    if (actor.role !== "author") {
+      return (
+        <div className="space-y-4 text-neutral-950 dark:text-neutral-100">
+          <h1 className="font-bold text-xl">
+            Личного профиля лектора пока нет
+          </h1>
+          {actor.role === "superadmin" && (
+            <Link href="/dashboard/authors" className="inline-block underline">
+              Перейти к управлению авторами
+            </Link>
+          )}
+        </div>
+      );
+    }
+
+    return (
+      <form
+        action={provisionSpeaker}
+        className="space-y-4 text-neutral-950 dark:text-neutral-100"
+      >
+        <h1 className="font-bold text-xl">Кабинет спикера</h1>
+        <button className="rounded-xl bg-[#FFB800] px-5 py-3 font-bold text-black">
+          Создать свой профиль лектора
+        </button>
+      </form>
+    );
   }
 
   // === ПРОВЕРКА ЗАПОЛНЕННОСТИ ПРОФИЛЯ ===
@@ -49,7 +77,7 @@ export default async function AuthorCabinetPage({
     : { articles: [], videos: [] };
 
   return (
-    <div className="max-w-5xl mx-auto w-full p-6">
+    <div className="max-w-5xl mx-auto w-full sm:p-6 text-neutral-950 dark:text-neutral-100">
       {/* 🔴 ПРЕДУПРЕЖДЕНИЕ, ЕСЛИ ПРОФИЛЬ НЕ ЗАПОЛНЕН */}
       {!isProfileComplete && (
         <div className="mb-6 p-4 bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-900/50 rounded-2xl flex items-start gap-3">
@@ -68,29 +96,21 @@ export default async function AuthorCabinetPage({
 
       <div className="mb-8 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-4">
-          {/* ФОТОГРАФИЯ ПОЛЬЗОВАТЕЛЯ ИЛИ ЗАГЛУШКА */}
-          {profile.user?.imageUrl ? (
-            <img
-              src={profile.user.imageUrl}
-              alt="Фото профиля"
-              className="w-12 h-12 rounded-2xl object-cover border border-neutral-200 dark:border-neutral-800 shadow-sm"
-            />
-          ) : (
-            <div className="w-12 h-12 bg-amber-500/10 text-amber-500 rounded-2xl flex items-center justify-center">
-              <PenTool size={24} />
-            </div>
-          )}
-          <h1 className="text-3xl font-black">Кабинет Спикера</h1>
+          <Avatar
+            src={profile.photoUrl || actor.imageUrl}
+            name={profile.displayName || actor.firstName || ""}
+          />
+          <h1 className="text-2xl sm:text-3xl font-black">Кабинет спикера</h1>
         </div>
 
         {/* НАВИГАЦИЯ ПО ВКЛАДКАМ */}
-        <div className="flex bg-neutral-100 dark:bg-neutral-900 p-1 rounded-xl">
+        <div className="flex flex-wrap bg-neutral-100 dark:bg-neutral-900 p-1 rounded-xl">
           <Link
             href="?tab=profile"
             className={`px-4 py-2 rounded-lg text-sm font-bold transition-all ${
               currentTab === "profile"
                 ? "bg-white dark:bg-neutral-800 shadow-sm text-amber-500"
-                : "text-neutral-500 hover:text-neutral-900"
+                : "text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white"
             }`}
           >
             Мой Профиль
@@ -103,7 +123,7 @@ export default async function AuthorCabinetPage({
                 className={`px-4 py-2 rounded-lg text-sm font-bold flex items-center gap-2 transition-all ${
                   currentTab === "articles"
                     ? "bg-white dark:bg-neutral-800 shadow-sm text-amber-500"
-                    : "text-neutral-500 hover:text-neutral-900"
+                    : "text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white"
                 }`}
               >
                 <Newspaper size={16} /> Мои Статьи
@@ -113,7 +133,7 @@ export default async function AuthorCabinetPage({
                 className={`px-4 py-2 rounded-lg text-sm font-bold flex items-center gap-2 transition-all ${
                   currentTab === "videos"
                     ? "bg-white dark:bg-neutral-800 shadow-sm text-amber-500"
-                    : "text-neutral-500 hover:text-neutral-900"
+                    : "text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white"
                 }`}
               >
                 <Video size={16} /> Мои Видео
@@ -140,12 +160,18 @@ export default async function AuthorCabinetPage({
       </div>
 
       {/* КОНТЕНТ ВКЛАДОК */}
-      {currentTab === "profile" && <AuthorProfileForm initialData={profile!} />}
+      {currentTab === "profile" && <AuthorProfileForm initialData={profile} />}
       {currentTab === "articles" && (
         <AuthorContentList items={articles} type="news" />
       )}
       {currentTab === "videos" && (
-        <AuthorContentList items={videos} type="video" />
+        <AuthorContentList
+          key={profile.id}
+          items={videos}
+          type="video"
+          speaker={profile.displayName || [actor.firstName, actor.lastName].filter(Boolean).join(" ") || profile.slug}
+          allowLessons={profile.isActive && (actor.role === "author" || actor.role === "superadmin")}
+        />
       )}
     </div>
   );

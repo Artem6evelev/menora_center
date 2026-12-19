@@ -4,7 +4,7 @@ const assert = require("node:assert/strict"),
   fs = require("node:fs");
 const {
   chromium,
-} = require("/tmp/menora-zmanim-browser-runtime/node_modules/playwright");
+} = require("playwright");
 const {
   chabadApiUrl,
   parseChabadResponse,

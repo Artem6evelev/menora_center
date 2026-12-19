@@ -1,6 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
+import { storageOptions } from "@/lib/media/storage-options";
 import { CommunityError } from "@/lib/community/errors";
 import { BROADCAST_IMAGE_LIMIT } from "./broadcast-content";
 
@@ -66,9 +67,7 @@ export async function uploadBroadcastImage(file: File) {
     key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key)
     throw new CommunityError("Загрузка изображений временно недоступна");
-  const storage = createClient(url, key, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
+  const storage = createClient(url, key, storageOptions(url, key));
   const object = `telegram-broadcasts/${randomUUID()}.${extension}`;
   const { error } = await storage.storage
     .from("images")

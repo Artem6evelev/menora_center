@@ -6,36 +6,49 @@ import { useClerk } from "@clerk/nextjs";
 import ChildEditor, { ChildValue } from "@/components/community/child-editor";
 import FilterFields from "@/components/community/filter-fields";
 import ProfileFields, { type CommunityFields } from "@/components/community/profile-fields";
-import { saveRegistrationProgress, canResumeRegistrationAttempt } from "@/actions/community-progress";
+import { pauseRegistrationAttempt, saveRegistrationProgress, canResumeRegistrationAttempt } from "@/actions/community-progress";
 import { useAttempt } from "@/components/community/attempt-context";
 import { eventReturnTo } from "@/lib/community/policy";
 import { saveCommunityProfile, saveResourceChoice } from "@/actions/community";
 import { prepareRegistrationDraft, completeRegistrationDraft } from "@/actions/community-drafts";
 import { Affiliation, communityAccess, Gender, FILTER_VERSION, hasFilterProfile } from "@/lib/community/policy";
-import { WELCOME_PARAGRAPHS, FORM_EXPLANATION } from "@/lib/community/copy";
+import QuestionnaireIntro from "@/components/community/questionnaire-intro";
+import { translate,type Locale } from "@/lib/locale";
 import { miniAppDictionaries } from "@/lib/telegram/miniapp-i18n";
-import { openEventProfileInput } from "@/lib/community/validation";
-import { fullProfileInput } from "@/lib/community/validation";
-import ResourceMessage from "@/components/community/resource-message";
+import GiyurChoice, { type GiyurChoiceValue } from "@/components/community/giyur-choice";
+import { affiliationMessage, fullProfileInput } from "@/lib/community/validation";
+import RegistrationStopped from "@/components/community/registration-stopped";
 import ExistingAccountEntry from "@/components/community/existing-account-entry";
-import { rememberEventRegistration } from "@/lib/community/event-registration-intent";
 
 type Child = ChildValue;
 type Fields = CommunityFields;
 const dateValue = (value: unknown) => { const date = new Date(String(value)); return value && Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 10) : ""; };
-export default function OnboardingForm({ userId = null, initialProfile = null, initialDraft = null, draftId, returnTo = "/dashboard/events", resumeReady = false, onSaved, openRegistration = false, eventTitle, initialAffiliation }: {
-  userId?: string | null; initialProfile?: any; initialDraft?: any; draftId?: string;
-  openRegistration?: boolean; returnTo?: string; resume?: boolean; resumeReady?: boolean; onSaved?: () => void; eventTitle?: string; initialAffiliation?: "maternal" | "giyur";
+export default function OnboardingForm({ userId = null, initialProfile = null, initialDraft = null, preferDraft = false, draftId, returnTo = "/dashboard", onSaved, eventTitle, resume = false, lang="ru" }: {
+  userId?: string | null; initialProfile?: any; initialDraft?: any; preferDraft?: boolean; draftId?: string;
+  returnTo?: string; resume?: boolean; onSaved?: () => void; eventTitle?: string; lang?:Locale;
 }) {
   const router = useRouter(); const clerk = useClerk();
-  const copy = miniAppDictionaries.ru;
+  const copy = miniAppDictionaries[lang],t=translate(lang);
   const current = hasFilterProfile(initialProfile);
-  const answers = initialDraft || (current ? initialProfile : null);
-  const ordinary = initialDraft || initialProfile;
-  const [affiliation, setAffiliation] = useState<Affiliation | "">(answers?.affiliation || (!userId ? initialAffiliation : undefined) || "");
+  // Anonymous and legacy drafts only fill gaps. Newer, server-verified edits
+  // by this member also preserve deliberate changes and explicitly empty fields.
+  const answers = preferDraft && initialDraft?.affiliation ? initialDraft :
+    initialProfile?.affiliation === "none" || current ? initialProfile : initialDraft;
+  const ordinary = {
+    ...initialDraft,
+    ...Object.fromEntries(Object.entries(initialProfile ?? {}).filter(([,value]) =>
+      value != null && value !== "" && (!Array.isArray(value) || value.length > 0))),
+  };
+  if (initialProfile?.city) ordinary.cityId = initialProfile.cityId;
+  if (initialProfile?.childrenData?.length) ordinary.childrenData = initialProfile.childrenData;
+  if (preferDraft) Object.assign(ordinary, initialDraft);
+  const [affiliation, setAffiliation] = useState<Affiliation | "">(answers?.affiliation || "");
   const [filterEditing, setFilterEditing] = useState(!current || !!initialDraft);
-  const [gender, setGender] = useState<Gender | "">(answers?.gender || "");
-  const giyurStage = initialProfile?.giyurStage || null;
+  const [gender, setGender] = useState<Gender | "">((preferDraft ? ordinary.gender : initialProfile?.gender || answers?.gender) || "");
+  const [giyurStage, setGiyurStage] = useState<GiyurChoiceValue>(
+    preferDraft ? initialDraft?.giyurStage || "" :
+      (initialProfile?.affiliation === "giyur" && initialProfile.giyurStage) || initialDraft?.giyurStage || ""
+  );
   const [cityId, setCityId] = useState<string | null>(ordinary?.cityId || null);
   const [revision, setRevision] = useState(initialProfile?.filterRevision || 0);
   const [fields, setFields] = useState<Fields>({ firstName: ordinary?.firstName || "", lastName: ordinary?.lastName || "",
@@ -48,22 +61,28 @@ export default function OnboardingForm({ userId = null, initialProfile = null, i
   const pendingChildren = useRef<Child[] | null>(null);
   const [childrenPending, setChildrenPending] = useState(false);
   useEffect(() => { if (pendingChildren.current && JSON.stringify(pendingChildren.current) === JSON.stringify(children)) pendingChildren.current = null; }, [children]);
-  const [agreed, setAgreed] = useState((initialDraft?.agreedToPrivacy ?? initialProfile?.agreedToPrivacy) === true);
+  const [agreed, setAgreed] = useState((preferDraft ? ordinary.agreedToPrivacy : initialProfile?.agreedToPrivacy || initialDraft?.agreedToPrivacy) === true);
   const [pending, setPending] = useState(false); const [error, setError] = useState("");
-  const [saved, setSaved] = useState(current && initialProfile?.affiliation === "none" && !openRegistration);
-  const resumed = useRef(false);
+  const [saved, setSaved] = useState(false);
+  const stopped = affiliation === "none";
   const departing = useRef(false);
   const attempt = useRef<{ id: string; payload: string } | null>(null);
-  const canEditChildren = communityAccess(openRegistration ? { ...initialProfile, gender, isProfileComplete: true } : { affiliation, gender, giyurStage, filterVersion: FILTER_VERSION, filterCompletedAt: new Date(), isProfileComplete: true }).canManageChildren;
-  const expanded = affiliation === "maternal" || affiliation === "giyur" || openRegistration;
+  const canEditChildren = communityAccess({ affiliation, gender, giyurStage, filterVersion: FILTER_VERSION, filterCompletedAt: new Date(), isProfileComplete: true }).canManageChildren;
+  const expanded = affiliation === "maternal" || affiliation === "giyur";
   function payload() {
     const list = pendingChildren.current || children;
     return { ...fields, spouseName: fields.maritalStatus === "married" ? fields.spouseName : null,
-      ...(!openRegistration ? { affiliation } : {}), gender, cityId, returnTo: eventReturnTo(returnTo), expectedRevision: revision, agreedToPrivacy: agreed,
+      affiliation, gender, cityId,
+      ...(affiliation === "giyur" && giyurStage ? { giyurStage } : {}),
+      returnTo: eventReturnTo(returnTo), expectedRevision: revision, agreedToPrivacy: agreed,
       ...(canEditChildren && (fields.hasChildren || (childrenChanged && !list.length)) ? { childrenData: list.filter(child => child.name.trim() || child.dateOfBirth) } : {}),
     };
   }
-  const { register: registerPrepare } = useAttempt();
+  const { register: registerPrepare, setStopped } = useAttempt();
+  useEffect(() => {
+    setStopped(stopped);
+    return () => setStopped(false);
+  }, [stopped, setStopped]);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const latest = useRef(payload()); latest.current = payload();
   const [hydrated, setHydrated] = useState(false);
@@ -83,7 +102,7 @@ export default function OnboardingForm({ userId = null, initialProfile = null, i
       if (cancelled) return;
       const id = draftId || crypto.randomUUID();
       attempt.current = { id, payload: '' }; sessionStorage.setItem(storageKey, id);
-      if (!draftId) { const url = new URL(window.location.href); url.searchParams.set('draft', id); router.replace(url.pathname + url.search, { scroll: false }); }
+      if (!draftId) { const url = new URL(window.location.href); url.searchParams.set('draft', id); window.history.replaceState(null, '', url.pathname + url.search); }
       setHydrated(true);
     }
     void initialize().catch(() => setError('Не удалось восстановить попытку. Обновите страницу.'));
@@ -95,45 +114,72 @@ export default function OnboardingForm({ userId = null, initialProfile = null, i
     if (nextChildren !== undefined) pendingChildren.current = nextChildren;
     const data = { ...latest.current, ...(nextChildren ? { childrenData: nextChildren } : {}) };
     const { returnTo: target, ...progress } = data;
-    const clean = progress.affiliation === 'none' && !openRegistration ? { affiliation: 'none', expectedRevision: progress.expectedRevision } : progress;
-    setDraftStatus('Сохраняем черновик…'); setDraftError('');
+    if (progress.affiliation === "none") throw new Error("Регистрация остановлена");
+    const clean = progress;
+    setDraftStatus(translate(lang)("Сохраняем черновик…","Saving draft…","שומר טיוטה…")); setDraftError('');
     const request = queue.current.catch(() => {}).then(() => saveRegistrationProgress(clean, id, target));
     queue.current = request;
     let result;
     try { result = await request; }
     catch { if (nextChildren !== undefined) pendingChildren.current = null; setDraftStatus(''); throw new Error('Не удалось сохранить черновик. Повторите сохранение.'); }
     if (!result.success) { if (nextChildren !== undefined) pendingChildren.current = null; setDraftStatus(''); throw new Error(result.message); }
-    setDraftStatus('Черновик сохранён'); setDraftError(''); return id;
-  }, [openRegistration]);
+    setDraftStatus(translate(lang)("Черновик сохранён","Draft saved","הטיוטה נשמרה")); setDraftError(''); return id;
+  }, [lang]);
   const serializedProgress = JSON.stringify(payload());
   useEffect(() => {
-    if (!hydrated || pending || childrenPending || saved || resumeReady || departing.current) return;
+    if (!hydrated || pending || childrenPending || saved || !affiliation || stopped || departing.current) return;
     const timer = setTimeout(() => { void flushProgress().catch(error => setDraftError(error.message)); }, 500);
     return () => clearTimeout(timer);
-  }, [serializedProgress, hydrated, pending, childrenPending, saved, resumeReady, flushProgress]);
-  useEffect(() => { registerPrepare(saved ? null : () => flushProgress()); return () => registerPrepare(null); }, [registerPrepare, flushProgress, saved]);
+  }, [serializedProgress, hydrated, pending, childrenPending, saved, affiliation, stopped, flushProgress]);
+  useEffect(() => { registerPrepare(saved || stopped ? null : () => flushProgress()); return () => registerPrepare(null); }, [registerPrepare, flushProgress, saved, stopped]);
   const finish = useCallback((result: any) => {
     if (!result.success) { setError(result.message); return; }
     setRevision(result.revision); setSaved(true);
     sessionStorage.removeItem(storageKey);
     sessionStorage.removeItem(`menora-attempt:guest:${eventReturnTo(returnTo)}`);
     onSaved?.();
-    if (result.redirectTo) { rememberEventRegistration(result.redirectTo); router.replace(result.redirectTo || "/dashboard/events"); }
+    if (result.redirectTo && !onSaved) {
+      window.location.replace("/dashboard");
+      return;
+    }
     router.refresh();
   }, [onSaved, router, storageKey, returnTo]);
-  useEffect(() => {
-    if (!hydrated || !resumeReady || !draftId || !userId || resumed.current) return;
-    resumed.current = true; setPending(true);
-    void completeRegistrationDraft(draftId).then(finish)
-      .catch(() => setError("Не удалось завершить сохранение. Анкета остаётся на сервере; попробуйте сохранить снова."))
+  function changeAnswer(value: Affiliation | "") {
+    setAffiliation(value);
+    setFilterEditing(true);
+    setError("");
+    setSaved(false);
+    if (value !== "none") return;
+    setStopped(true);
+    window.scrollTo({ top: 0, behavior: "instant" });
+    const id = attempt.current?.id;
+    const existing = userId && initialProfile ? userId : null;
+    if (!existing && !affiliation && !draftId) return;
+    setPending(true);
+    // Wait for already-started autosave before revoking a previously prepared
+    // submission. An anonymous answer is never sent to the server.
+    void (async () => {
+      if (existing) {
+        const result = await saveResourceChoice(existing, { affiliation: "none", expectedRevision: revision });
+        if (result.stopped) setRevision(result.revision);
+        else setError(result.message);
+      }
+      if (id) {
+        await Promise.allSettled([queue.current]);
+        await pauseRegistrationAttempt(id);
+      }
+    })().catch(() => setError("Не удалось обновить анкету. Проверьте соединение и обновите страницу."))
       .finally(() => setPending(false));
-  }, [draftId, userId, hydrated, resumeReady, finish]);
+  }
   async function submit(event: React.FormEvent) {
     event.preventDefault(); setError(""); setSaved(false);
-    const checked = (openRegistration ? openEventProfileInput : fullProfileInput).safeParse(payload());
-    if (!checked.success) { setError(checked.error.issues[0]?.message || "Проверьте обязательные поля"); return; }
-    if (!cityId && (!initialProfile?.city || initialProfile.cityId || fields.city !== initialProfile.city)) { setError("Выберите город из справочника"); return; }
+    if (!affiliation) { setError(affiliationMessage); return; }
+    if (stopped || pending) return;
+    const checked = fullProfileInput.safeParse(payload());
+    if (!checked.success) { setError(copy.errors.invalid_profile); return; }
+    if (!cityId && (!initialProfile?.city || initialProfile.cityId || fields.city !== initialProfile.city)) { setError(copy.errors.cityRequired); return; }
     setPending(true);
+    let preparedForLogin = false;
     try {
       if (userId) { finish(await (draftId ? completeRegistrationDraft(draftId, checked.data) : saveCommunityProfile(userId, checked.data))); return; }
       const serialized = JSON.stringify(checked.data);
@@ -141,55 +187,43 @@ export default function OnboardingForm({ userId = null, initialProfile = null, i
       await flushProgress();
       const prepared = await prepareRegistrationDraft(checked.data, attempt.current!.id, eventReturnTo(returnTo));
       if (!prepared.success) { setError(prepared.message); return; }
+      preparedForLogin = true;
       if (!clerk.client) throw new Error("Вход ещё загружается");
       const suffix = `registration=1&draft=${encodeURIComponent(prepared.draftId)}`;
-      rememberEventRegistration(returnTo);
       departing.current = true;
       await clerk.client.signIn.authenticateWithRedirect({ strategy: "oauth_google",
         redirectUrl: `/sso-callback?${suffix}`, redirectUrlComplete: `/auth/complete?${suffix}` });
-    } catch { departing.current = false; setError("Не удалось завершить вход. Отправленная анкета сохранена на сервере на 30 минут; попробуйте снова."); }
+    } catch { departing.current = false; setError(preparedForLogin
+      ? "Не удалось завершить вход. Анкета сохранена на сервере на 30 минут. Попробуйте снова."
+      : "Не удалось подтвердить сохранение анкеты. Проверьте соединение и попробуйте снова."); }
     finally { setPending(false); }
   }
-  async function saveChoice() {
-    if (!userId || affiliation !== "none") return;
-    setPending(true); setError("");
-    try {
-      const input = { affiliation, expectedRevision: revision };
-      const result = await (draftId ? completeRegistrationDraft(draftId, input) : saveResourceChoice(userId, input));
-      if (result.success) { setRevision(result.revision); setSaved(true); sessionStorage.removeItem(storageKey); sessionStorage.removeItem(`menora-attempt:guest:${eventReturnTo(returnTo)}`); router.refresh(); }
-      else setError(result.message);
-    } catch { setError("Не удалось сохранить выбор. Попробуйте ещё раз."); }
-    finally { setPending(false); }
-  }
-  return <div lang="ru" dir="ltr" className="w-full max-w-3xl mx-auto rounded-[32px] md:rounded-[40px] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-5 sm:p-8 md:p-12 shadow-xl">
+  return <div lang={lang} dir={lang==="he"?"rtl":"ltr"} className="w-full max-w-3xl mx-auto rounded-[32px] md:rounded-[40px] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-5 sm:p-8 md:p-12 shadow-xl">
+    {stopped ? <RegistrationStopped pending={pending} error={error} onChange={() => changeAnswer("")} /> : <>
     {!userId && <div className="mb-6"><ExistingAccountEntry returnTo={returnTo} /></div>}
-    {eventTitle ? <div className="space-y-2 mb-6"><h1 className="text-2xl font-bold">{userId ? "Завершите анкету для записи" : "Впервые с нами?"}</h1><p className="font-medium break-words">{eventTitle}</p><p className="text-slate-600">{userId ? "Проверьте сохранённые данные и заполните недостающее." : "Заполните анкету один раз, затем подтвердите вход через Google. После этого вы вернётесь к записи на мероприятие."}</p></div> : !openRegistration ? <>    <div className="space-y-4 mb-8">{WELCOME_PARAGRAPHS.slice(0, 3).map((text, index) => index === 0
-      ? <h1 key={text} className="text-2xl md:text-3xl font-black leading-tight">{text}</h1>
-      : <p key={text} className="leading-relaxed text-neutral-600 dark:text-neutral-300">{text}</p>)}</div>
-    <div className="rounded-3xl bg-sky-100 text-slate-900 p-5 sm:p-6 flex gap-4 mb-4"><p className="leading-relaxed min-w-0"><strong>Наша миссия</strong>{WELCOME_PARAGRAPHS[3].slice('Наша миссия'.length)}</p><span aria-hidden="true" className="text-blue-700 text-4xl shrink-0 self-center">✡</span></div>
-    <div className="rounded-3xl bg-blue-700 text-white font-bold p-5 sm:p-6 leading-relaxed mb-8">{WELCOME_PARAGRAPHS[4]}</div>
-</> : <div className="space-y-4 mb-8"><h1 className="text-2xl font-bold">{copy.stepProfile}</h1><p>{copy.profileIntro}</p>{openRegistration && <p>Для записи на это открытое мероприятие религиозный статус не требуется.</p>}</div>}
-    <form onSubmit={submit} className="space-y-6">
-      {!openRegistration && (!current || filterEditing) && <FilterFields copy={copy.filter} requireGender={openRegistration} affiliation={affiliation} gender={gender} disabled={pending || childrenPending || !hydrated}
-        onAffiliation={value => { setAffiliation(value); setSaved(false); setError(""); }}
+    {!onSaved && <QuestionnaireIntro resume={resume} />}{eventTitle && <p className="font-semibold mb-3">{eventTitle}</p>}
+    <form id="questionnaire" tabIndex={-1} onSubmit={submit}
+      onInvalidCapture={event => {
+        if ((event.target as HTMLInputElement).name === "affiliation") setError(affiliationMessage);
+      }} className="space-y-6 scroll-mt-28">
+      {(!current || filterEditing) && <FilterFields copy={copy.filter} affiliation={affiliation} gender={gender} disabled={pending || childrenPending || !hydrated}
+        onAffiliation={changeAnswer}
         onGender={value => { setGender(value); setSaved(false); }} />}
-      {!openRegistration && current && !filterEditing && <button type="button" className="underline" onClick={() => setFilterEditing(true)}>{copy.changeFilter}</button>}
-      {openRegistration && <fieldset><legend className="font-bold">{copy.filter.gender}</legend>{(["male", "female"] as const).map(value => <label className="inline-flex gap-2 p-3" key={value}><input required type="radio" name="open-profile-gender" checked={gender === value} onChange={() => setGender(value)} />{copy.filter[value]}</label>)}</fieldset>}
+      {!affiliation && <button className="w-full rounded-2xl bg-[#FFB800] py-4 font-bold text-black" type="submit" disabled={!hydrated || pending}>Продолжить</button>}
+      {current && !filterEditing && <button type="button" className="underline" onClick={() => setFilterEditing(true)}>{copy.changeFilter}</button>}
       {expanded && <fieldset disabled={pending || childrenPending || !hydrated} className="space-y-6 min-w-0">
-        <div className="space-y-3 rounded-2xl bg-amber-50 dark:bg-amber-950/20 p-5">{FORM_EXPLANATION.map(text => <p key={text} className="leading-relaxed">{text}</p>)}</div>
+        {affiliation === "giyur" && <GiyurChoice value={giyurStage} onChange={setGiyurStage} />}
         <ProfileFields copy={copy.fields} cityCopy={copy.city} fields={fields} onChange={setFields} cityId={cityId}
           onCityChange={(city, id) => { setFields(previous => ({ ...previous, city })); setCityId(id); }} />
         {canEditChildren && fields.hasChildren && <ChildEditor copy={copy.children} items={children} disabled={pending || childrenPending} onSave={async next => { setChildrenPending(true); try { await flushProgress(next); setChildren(next); setChildrenChanged(true); if (!next.length) setFields(previous => ({ ...previous, hasChildren: false })); } finally { setChildrenPending(false); } }} />}
-        {affiliation === "giyur" && gender === "female" && !canEditChildren && current && initialProfile?.isProfileComplete && initialProfile.affiliation === "giyur" && userId && <a className="block font-bold underline" href="/dashboard/kids">Добавить или записать ребёнка — перейти в детский раздел</a>}
         <label className="flex gap-3 items-start"><input type="checkbox" required checked={agreed} onChange={event => setAgreed(event.target.checked)} className="mt-1 accent-[#FFB800]" /><span>{copy.privacy} <a href="/privacy" target="_blank" rel="noopener noreferrer" className="underline">{copy.privacyLink}</a>.</span></label>
         <div id="clerk-captcha" />
-        <button type="submit" className="w-full py-4 rounded-2xl bg-[#FFB800] text-black font-black disabled:opacity-60" disabled={pending || !gender || saved}>{pending ? copy.saving : userId ? copy.saveEdit : "Продолжить с Google"}</button>
+        <button type="submit" className="w-full py-4 rounded-2xl bg-[#FFB800] text-black font-black disabled:opacity-60" disabled={pending || !affiliation || !gender || saved}>{pending ? copy.saving : userId ? copy.saveEdit : t("Продолжить с Google","Continue with Google","המשך עם Google")}</button>
       </fieldset>}
-      {affiliation === "none" && !openRegistration && <><ResourceMessage paragraphs={copy.resourceParagraphs} labels={copy.resourceLabels} title={copy.resourcesLabel} external={copy.external} />{userId && <button type="button" onClick={saveChoice} disabled={pending || saved} className="w-full py-4 rounded-2xl border border-[#FFB800] font-bold disabled:opacity-50">{pending ? "Сохраняем…" : "Сохранить выбор"}</button>}</>}
       {draftStatus && <p role="status" className="text-sm text-neutral-500">{draftStatus}</p>}
       {draftError && <p role="alert" className="text-red-600 text-sm">{draftError}</p>}
       {error && <p role="alert" className="rounded-xl bg-red-50 text-red-700 p-4">{error}</p>}
-      {saved && <div role="status" className="rounded-xl bg-emerald-50 text-emerald-800 p-4">{"Ваши данные сохранены."}{(affiliation === "maternal" || affiliation === "giyur") && <a href="/dashboard/events" className="block font-bold underline mt-3">Продолжить</a>}</div>}
     </form>
+    </>}
   </div>;
 }

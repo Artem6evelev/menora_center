@@ -1,3 +1,4 @@
+import { questionnaireStatus } from "@/lib/community/questionnaire";
 import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 import { cookies } from "next/headers";
@@ -14,13 +15,18 @@ function tokenHash(token: string | undefined) {
 }
 
 /** The raw token is server-internal and must only be put into an HttpOnly cookie. */
-export async function openMiniAppSession(data: ValidatedTelegramInitData) {
+export async function openMiniAppSession(data: ValidatedTelegramInitData,
+  register?: (tx: LockedTransaction, user: MiniAppUser) => Promise<MiniAppUser>) {
   return withTelegramMiniAppUser(data, async (tx, { user, identity }) => {
+    if (register) {
+      user = await register(tx, user);
+      if (questionnaireStatus(user) !== "passed") throw new MiniAppAuthError(400, "invalid_profile");
+    }
     const token = randomBytes(32).toString("base64url"), now = new Date(), ttl = miniAppSessionTtlSeconds();
     await tx.insert(sessions).values({ userId: user.id, identityId: identity.id, tokenHash: tokenHash(token)!,
       createdAt: now, lastSeenAt: now, expiresAt: new Date(now.getTime() + ttl * 1000) });
     return { user, token, ttl };
-  });
+  }, register ? "register" : "existing");
 }
 
 /** Mutations can authorize and write under the same identity/user/session locks. */
@@ -95,3 +101,12 @@ export async function revokeCurrentMiniAppSession() {
   if (hash) await db.update(sessions).set({ revokedAt: new Date() })
     .where(and(eq(sessions.tokenHash, hash), isNull(sessions.revokedAt)));
 }
+
+function guarded<T, Q>(finish:(tx:Q,user:MiniAppUser)=>Promise<T>) {
+  return (tx:Q,user:MiniAppUser)=>{
+    if(questionnaireStatus(user)!=="passed") throw new MiniAppAuthError(403,"filter_required");
+    return finish(tx,user);
+  };
+}
+export const withCompletedSession=<T,>(finish:(tx:LockedTransaction,user:MiniAppUser)=>Promise<T>)=>withMiniAppSession(guarded(finish));
+export const withCompletedSessionRead=<T,>(finish:(tx:MiniAppTransaction,user:MiniAppUser)=>Promise<T>)=>withMiniAppSessionRead(guarded(finish));

@@ -1,8 +1,8 @@
 /* Local UI/session/SQL with synthetic Telegram SDK; no native device claim. */
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-const {chromium}=require('/tmp/menora-browser-runtime/node_modules/playwright');
+const {chromium}=require('playwright');
 const {installSdk}=require('./miniapp-ui-sdk.cjs');
-const base='http://127.0.0.1:3342',out=process.env.COMMUNITY_TEST_OUTPUT||'/tmp/menora-bottom-nav-evidence/nav-browser';
+const { base, out, clarifyStage, home, stopped } = require('./miniapp-questionnaire.cjs');
 const checks=[],errors=[],layouts=[];let browser,id=789500;
 const labels=['Главная','Мероприятия','Мои записи','Menorah Kids','Профиль'];
 async function test(name,run){await run();checks.push({name,status:'PASS'});console.log('PASS '+name);}
@@ -12,7 +12,10 @@ async function setup({width=390,kind='home',query=''}={}){
  await context.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());
  if(kind)assert.equal((await context.request.post(base+'/api/test-miniapp-state',{data:{id:subject,kind}})).status(),200);
  const page=await context.newPage();page.setDefaultTimeout(45000);page.on('pageerror',e=>errors.push(e.message));
- await page.goto(base+'/miniapp'+query);await page.locator('.miniapp-nav').waitFor();return{context,page};
+ await page.goto(base+'/miniapp'+query);
+ if(kind==='giyur-unknown')await clarifyStage(page);
+ else if(kind && kind!=='resources')await page.locator('.miniapp-nav').waitFor();
+ return{context,page};
 }
 function tab(page,name){return page.locator('.miniapp-nav').getByRole('button',{name,exact:true});}
 async function active(page,name){await page.waitForFunction(name=>document.querySelector('.miniapp-nav [aria-current="page"]')?.textContent===name,name);assert.equal(await page.locator('.miniapp-nav [aria-current=page]').count(),1);}
@@ -40,13 +43,31 @@ async function fit(page){
  }
  await test('direct section=kids is active immediately; bottom Home clears destination and reload stays Home',async()=>{const{context,page}=await setup({query:'?section=kids'});try{await page.locator('[data-kids-family]').waitFor();await active(page,'Menorah Kids');await tab(page,'Главная').click();await active(page,'Главная');assert.equal(new URL(page.url()).searchParams.has('section'),false);await page.reload();await page.locator('[data-screen=home]').waitFor();await active(page,'Главная');}finally{await context.close();}});
  await test('SDK safe areas and reduced viewport keep navigation above the bottom inset',async()=>{const{context,page}=await setup({width:320});try{await page.setViewportSize({width:320,height:480});await page.evaluate(()=>{const app=window.Telegram.WebApp;app.viewportStableHeight=480;app.safeAreaInset={top:12,bottom:34,left:0,right:0};app.contentSafeAreaInset={top:8,bottom:10,left:0,right:0};window.__miniappFixture.emit('safeAreaChanged');window.__miniappFixture.emit('contentSafeAreaChanged');window.__miniappFixture.emit('viewportChanged');});await tab(page,'Menorah Kids').click();await page.locator('[data-kids-family]').waitFor();await fit(page);const box=await page.locator('.miniapp-nav').boundingBox();assert.ok(box.y+box.height<=480-34-10-8+1);assert.equal(await page.locator('.miniapp').evaluate(n=>getComputedStyle(n).getPropertyValue('--tg-safe-bottom')),'34px');}finally{await context.close();}});
- for(const kind of ['male','giyur-male','giyur-unknown','giyur-advanced','giyur-completed'])await test(kind+' always sees Kids tab and retains existing permission UI',async()=>{const{context,page}=await setup({kind});try{assert.equal(await page.locator('.miniapp-nav button').count(),5);await tab(page,'Menorah Kids').click();await active(page,'Menorah Kids');await page.locator(kind==='giyur-completed'?'[data-kids-family]':'[data-kids-gate]').waitFor();if(kind.includes('male'))await page.getByRole('link',{name:'Связаться с Menorah Center',exact:true}).waitFor();else if(kind!=='giyur-completed')assert.equal(await page.locator('[name=kids-giyur-stage]').count(),2);}finally{await context.close();}});
- await test('none sees all tabs and active Kids but remains resources without protected API access',async()=>{const{context,page}=await setup({kind:'resources'});try{assert.equal(await page.locator('.miniapp-nav button').count(),5);for(const name of ['Menorah Kids','Мероприятия','Мои записи','Профиль','Главная']){await tab(page,name).click();await page.locator('[data-screen=resources]').waitFor();assert.equal(await page.locator('[data-miniapp-kids],[data-event-detail],[data-miniapp-form]').count(),0);}await tab(page,'Menorah Kids').click();await active(page,'Menorah Kids');assert.equal((await context.request.get(base+'/api/telegram/miniapp/kids')).status(),403);}finally{await context.close();}});
- await test('new user chooses Kids before completion, cannot skip filter, and returns to active Kids after profile/reload',async()=>{const{context,page}=await setup({kind:null});try{
-  await tab(page,'Menorah Kids').click();await active(page,'Menorah Kids');await tab(page,'Профиль').click();await page.locator('[data-screen=filter]').waitFor();assert.equal(await page.locator('[data-miniapp-form=profile]').count(),0);await tab(page,'Menorah Kids').click();
-  await page.locator('[name=affiliation][value=maternal]').check();await page.locator('[name=gender][value=female]').check();await page.locator('[data-miniapp-form=filter] button[type=submit]').click();await page.locator('[data-screen=profile]').waitFor();await active(page,'Menorah Kids');
+ for(const kind of ['male','giyur-male','giyur-unknown','giyur-advanced','giyur-completed'])await test(kind+' sees Kids after the required questionnaire and retains existing permission UI',async()=>{const{context,page}=await setup({kind});try{assert.equal(await page.locator('.miniapp-nav button').count(),5);await tab(page,'Menorah Kids').click();await active(page,'Menorah Kids');await page.locator(kind==='giyur-completed'?'[data-kids-family]':'[data-kids-gate]').waitFor();if(kind.includes('male'))await page.getByRole('link',{name:'Связаться с Menorah Center',exact:true}).waitFor();else if(kind!=='giyur-completed')assert.equal(await page.locator('[name=kids-giyur-stage]').count(),2);}finally{await context.close();}});
+ await test('none has no private tabs and cannot use Kids, events or registrations',async()=>{
+  const {context,page}=await setup({kind:'resources',query:'?section=kids'});
+  try {
+   await stopped(page);
+   for (const endpoint of ['kids','registrations'])
+    assert.equal((await context.request.get(base+'/api/telegram/miniapp/'+endpoint)).status(),403);
+   const preview = await context.request.get(base+'/api/telegram/miniapp/events?id=fixture-event');
+   assert.equal(preview.status(),200);
+   const dto = await preview.json();
+   assert.equal(dto.firstName,null);assert.equal(dto.spouseName,null);assert.equal(dto.registration,null);
+   assert.deepEqual(dto.children,[]);assert.equal(dto.canRegisterChildren,false);
+   const register = await context.request.post(base+'/api/telegram/miniapp/events',{
+    headers:{origin:base},data:{action:'register',eventId:'fixture-event'}
+   });
+   assert.equal(register.status(),403);
+  }finally{await context.close();}
+ });
+ await test('Kids hint cannot skip onboarding, Home opens after save, Kids persists after explicit navigation',async()=>{const{context,page}=await setup({kind:null,query:'?section=kids'});try{
+  await page.locator('[data-screen=filter]').waitFor();
+  assert.equal(await page.locator('.miniapp-nav,[data-miniapp-form=profile]').count(),0);
+  assert.equal((await context.request.get(base+'/api/telegram/miniapp/kids')).status(),401);
+  await page.locator('[name=affiliation][value=maternal]').check();await page.locator('[name=gender][value=female]').check();await page.locator('[data-miniapp-form=filter] button[type=submit]').click();await page.locator('[data-screen=profile]').waitFor();assert.equal(await page.locator('.miniapp-nav').count(),0);
   for(const[key,value]of Object.entries({firstName:'Synthetic Navigation',lastName:'Fixture',phone:'+972501234567',dateOfBirth:'1990-01-01'}))await page.locator('#profile-'+key).fill(value);
-  await page.locator('#profile-city').fill('Ришон');await page.getByRole('option').filter({hasText:'Ришон ле-Цион'}).first().click();await page.locator('#profile-marital').selectOption('single');await page.locator('input[type=checkbox][required]').check();await page.locator('[data-miniapp-form=profile] button[type=submit]').click();await page.locator('[data-kids-family]').waitFor();await active(page,'Menorah Kids');await page.reload();await page.locator('[data-kids-family]').waitFor();await active(page,'Menorah Kids');
+  await page.locator('#profile-city').fill('Ришон');await page.getByRole('option').filter({hasText:'Ришон ле-Цион'}).first().click();await page.locator('#profile-marital').selectOption('single');await page.locator('input[type=checkbox][required]').check();await page.locator('[data-miniapp-form=profile] button[type=submit]').click();await home(page);await tab(page,'Menorah Kids').click();await page.locator('[data-kids-family]').waitFor();await active(page,'Menorah Kids');await page.reload();await page.locator('[data-kids-family]').waitFor();await active(page,'Menorah Kids');
  }finally{await context.close();}});
  assert.deepEqual(errors,[]);console.log('TOTAL '+checks.length+' PASS');
 })().catch(error=>{console.error(error);process.exitCode=1;}).finally(async()=>{await browser?.close();fs.mkdirSync(out,{recursive:true});fs.writeFileSync(path.join(out,'miniapp-bottom-nav-browser-results.json'),JSON.stringify({environment:'Local Chromium + actual Mini App session/routes/SQL; synthetic Telegram SDK, blocked external requests',checks,errors,layouts,exitCode:process.exitCode||0,realTelegramWebView:'NOT VERIFIED',productionChanged:false},null,2)+'\n');});

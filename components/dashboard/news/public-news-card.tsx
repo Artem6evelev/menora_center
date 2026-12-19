@@ -1,5 +1,6 @@
 "use client";
 
+import NextImage from "next/image";
 import Link from "next/link";
 import { Pin, Calendar, ArrowRight, UserRound } from "lucide-react";
 
@@ -18,7 +19,7 @@ export default function PublicNewsCard({ item }: { item: any }) {
       {/* Обложка */}
       <div className="relative w-full aspect-[4/3] overflow-hidden bg-neutral-100 dark:bg-neutral-800">
         {item.imageUrl ? (
-          <img
+          <NextImage unoptimized width={960} height={540}
             src={item.imageUrl}
             alt={item.title}
             className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
@@ -48,7 +49,7 @@ export default function PublicNewsCard({ item }: { item: any }) {
             <div className="flex items-center gap-2.5">
               <div className="w-6 h-6 rounded-full overflow-hidden bg-neutral-200 dark:bg-neutral-800 shrink-0">
                 {item.author.imageUrl ? (
-                  <img
+                  <NextImage unoptimized width={64} height={64}
                     src={item.author.imageUrl}
                     alt="Автор"
                     className="w-full h-full object-cover"

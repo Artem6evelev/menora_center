@@ -1,8 +1,8 @@
 /* Aggregate measurements on real local UI/API/SQL; synthetic HMAC SDK only.
  * Run after miniapp-performance-fixture.cjs; never against production. */
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-const{chromium}=require('/tmp/menora-browser-runtime/node_modules/playwright');const{installSdk,signedInitData,openEventRegistration}=require('./miniapp-ui-sdk.cjs');
-const base='http://127.0.0.1:3342',out=process.env.COMMUNITY_TEST_OUTPUT||'/tmp/menora-performance-evidence/performance-browser';
+const{chromium}=require('playwright');const{installSdk,signedInitData,openEventRegistration}=require('./miniapp-ui-sdk.cjs');
+const { base, out, stopped } = require('./miniapp-questionnaire.cjs');
 const checks=[],measurements=[],errors=[];let browser,id=789700;
 async function test(name,fn){await fn();checks.push({name,status:'PASS'});console.log('PASS '+name);}
 async function setup({kind='home',query='',cookie=true,width=390,subject=id++}={}){
@@ -42,7 +42,7 @@ const profile=async c=>(await c.request.get(base+'/api/telegram/miniapp/profile'
    }
   }finally{await c.close();}
  });
- await test('resources lazy screen has its own boundary and never restarts startup or exposes events',async()=>{const{c,p,requests}=await setup({kind:'resources',query:'?event=fixture-event'});try{await p.locator('[data-screen=resources] a[href="https://noahideworldcenter.org/ru"]').first().waitFor();await settle(p);assert.deepEqual(requests,[{path:'start',method:'POST'}]);assert.equal(await p.locator('[data-event-card],[data-event-entry]').count(),0);}finally{await c.close();}});
+ await test('registration stop has public actions and never restarts startup or exposes events',async()=>{const{c,p,requests}=await setup({kind:'resources',query:'?event=fixture-event'});try{await stopped(p);await settle(p);assert.deepEqual(requests,[{path:'start',method:'POST'}]);assert.equal(await p.locator('[data-event-card],[data-event-entry]').count(),0);}finally{await c.close();}});
  await test('new subject boots to filter with one startup, no session/bootstrap/profile HTTP chain',async()=>{const{c,p,requests}=await setup({kind:null,cookie:false});try{await p.locator('[data-screen=filter]').waitFor();await settle(p);assert.deepEqual(requests,[{path:'start',method:'POST'}]);measurements.push({scenario:'new-user',requests:[...requests],db:await db(c)});}finally{await c.close();}});
  await test('new ad subject receives bounded event preview in its only startup response',async()=>{const{c,p,requests}=await setup({kind:null,cookie:false,query:'?event=fixture-event'});try{await p.locator('[data-event-entry=fixture-event]').waitFor();await settle(p);assert.deepEqual(requests,[{path:'start',method:'POST'}]);measurements.push({scenario:'new-event-ad',requests:[...requests],db:await db(c)});}finally{await c.close();}});
  await test('returning event ad keeps destination; detail authorization stays separate from launch preview',async()=>{const{c,p,requests}=await setup({query:'?event=fixture-event'});try{await p.locator('[data-event-detail=fixture-event]').waitFor();await settle(p);assert.deepEqual(requests,[{path:'start',method:'POST'},{path:'events?id=fixture-event',method:'GET'}]);measurements.push({scenario:'returning-event-ad',requests:[...requests],db:await db(c)});}finally{await c.close();}});
@@ -80,7 +80,7 @@ const profile=async c=>(await c.request.get(base+'/api/telegram/miniapp/profile'
   }finally{await c.close();}
  });
  for(const mode of ['profile','giyur'])await test(mode+' late mutation response cannot restore the previous account snapshot or busy/dirty state',async()=>{
-  const{c,p}=await setup({kind:mode==='giyur'?'giyur-unknown':'home',query:mode==='giyur'?'?event=fixture-event':''});let release;try{
+  const{c,p}=await setup({kind:mode==='giyur'?'giyur-advanced':'home',query:mode==='giyur'?'?event=fixture-event':''});let release;try{
    if(mode==='profile'){await p.locator('[data-screen=home]').waitFor();await tab(p,'Профиль');await p.locator('#profile-firstName').fill('DELAYED_PRIVATE_ACCOUNT_A');}
    else{await p.locator('[data-event-detail=fixture-event]').waitFor();await openEventRegistration(p);await p.getByRole('button',{name:'Уточнить стадию гиюра для записи детей',exact:true}).click();await p.getByLabel('Гиюр завершён',{exact:true}).check();}
    let arrived;const waiting=new Promise(r=>{arrived=r;});await c.route('**/api/telegram/miniapp/'+mode,async route=>{if(route.request().method()!=='POST')return route.continue();const response=await route.fetch();arrived();await new Promise(r=>{release=r;});await route.fulfill({response}).catch(()=>{});});

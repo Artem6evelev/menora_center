@@ -1,5 +1,6 @@
 "use client";
 
+import NextImage from "next/image";
 import { useRouter } from "next/navigation";
 import { Calendar, Edit, Lock, ArrowRight } from "lucide-react";
 import { motion } from "framer-motion";
@@ -34,8 +35,8 @@ export default function EventCard({
         onClick={handleClick}
         className="group relative rounded-[32px] overflow-hidden aspect-[3/4] bg-neutral-100 dark:bg-neutral-900 shadow-sm transition-all duration-500 hover:shadow-2xl cursor-pointer isolate"
       >
-        <img
-          src={event.imageUrl || "/default-event-poster.png"}
+        <NextImage unoptimized width={960} height={540}
+          src={event.imageUrl || "/landing/landing-event.webp"}
           alt={event.title}
           className={cn(
             "absolute inset-0 w-full h-full object-cover transition-transform duration-700 group-hover:scale-110 -z-10",

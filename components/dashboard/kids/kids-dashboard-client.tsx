@@ -6,7 +6,7 @@ import GiyurStageForm from "@/components/community/giyur-stage-form";
 import Link from "next/link";
 import { communityAccess, isStaff } from "@/lib/community/policy";
 import { useCallback, useEffect, useState } from "react";
-import { takeProgram } from "@/lib/kids/program-selection";
+import { clearProgram, takeProgram } from "@/lib/kids/program-selection";
 import { childhoodTitle } from "@/lib/kids/childhood";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -44,15 +44,18 @@ export default function KidsDashboardClient({
 }) {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<"family" | "programs">("family");
+  const catalogAvailable = communityAccess(user).canManageChildren;
   const [selection, setSelection] = useState<ReturnType<typeof takeProgram>>(null);
 
   useEffect(() => {
-    const intent = takeProgram();
+    if (!catalogAvailable || !user.id) return;
+    if (new URLSearchParams(window.location.search).get("tab") === "family") return;
+    const intent = takeProgram(user.id);
     if (intent) {
       setSelection(intent);
       setActiveTab("programs");
     }
-  }, []);
+  }, [catalogAvailable, user.id]);
   const selectedCard = useCallback((card: HTMLDivElement | null) => {
     if (!card) return;
     card.focus({ preventScroll: true });
@@ -158,6 +161,7 @@ export default function KidsDashboardClient({
     });
 
     if (res.success) {
+      clearProgram();
       alert("Заявка успешно отправлена!");
       window.location.reload();
     } else {
@@ -168,7 +172,7 @@ export default function KidsDashboardClient({
     finally { setIsEnrolling(false); setEnrollingProgram(null); }
   };
 
-  if (!communityAccess(user).canManageChildren) return <section className="max-w-3xl mx-auto p-6 rounded-3xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 space-y-5">
+  if (!catalogAvailable) return <section className="max-w-3xl mx-auto p-6 rounded-3xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 space-y-5">
     <h1 className="text-2xl font-black">Дети и семейные программы</h1>
     {returnTo?.startsWith('/events/') && <Link href={returnTo} className="block underline">Вернуться к мероприятию</Link>}
     {user.affiliation === "giyur" && user.gender === "female" && <GiyurStageForm revision={user.filterRevision || 0} initialStage={user.giyurStage} />}
@@ -183,7 +187,7 @@ export default function KidsDashboardClient({
     <div className="max-w-6xl mx-auto w-full pb-20 px-4 sm:px-6 relative">
       {returnTo?.startsWith('/events/') && <Link href={returnTo} className="block underline mb-5">Вернуться к мероприятию</Link>}
       {/* Декоративный бэкграунд-блик */}
-      <div className="absolute top-0 left-10 w-72 h-72 bg-pink-500/10 rounded-full blur-[100px] pointer-events-none -z-10" />
+      <div className="absolute top-0 left-4 min-[375px]:left-10 w-72 h-72 bg-pink-500/10 rounded-full blur-[100px] pointer-events-none -z-10" />
 
       {/* HEADER */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6 mb-10 pt-4">
@@ -209,12 +213,12 @@ export default function KidsDashboardClient({
       <motion.div
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
-        className="flex gap-2 mb-10 bg-white/60 dark:bg-neutral-900/60 backdrop-blur-xl p-1.5 rounded-[24px] w-fit border border-neutral-200/50 dark:border-neutral-800/50 shadow-sm relative z-10"
+        className="flex gap-2 mb-10 bg-white/60 dark:bg-neutral-900/60 backdrop-blur-xl p-1.5 rounded-[24px] w-fit max-w-full border border-neutral-200/50 dark:border-neutral-800/50 shadow-sm relative z-10"
       >
         <button
           onClick={() => setActiveTab("family")}
           className={cn(
-            "relative z-10 px-6 sm:px-8 py-3.5 rounded-2xl text-sm font-bold transition-all duration-300",
+            "relative z-10 px-2 min-[375px]:px-6 sm:px-8 py-3.5 rounded-2xl text-sm font-bold transition-all duration-300",
             activeTab === "family"
               ? "text-neutral-900 dark:text-white"
               : "text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300",
@@ -238,7 +242,7 @@ export default function KidsDashboardClient({
         <button
           onClick={() => setActiveTab("programs")}
           className={cn(
-            "relative z-10 px-6 sm:px-8 py-3.5 rounded-2xl text-sm font-bold transition-all duration-300",
+            "relative z-10 px-2 min-[375px]:px-6 sm:px-8 py-3.5 rounded-2xl text-sm font-bold transition-all duration-300",
             activeTab === "programs"
               ? "text-neutral-900 dark:text-white"
               : "text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300",

@@ -4,7 +4,7 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { SignOutButton } from "@clerk/nextjs";
+import ProgramSignOut from "@/components/community/program-sign-out";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   LayoutDashboard,
@@ -47,15 +47,33 @@ export default function Sidebar({ userRole }: { userRole: string }) {
   }, [isOpen]);
 
   useEffect(() => {
-    if (isAdmin) {
-      const fetchCount = async () => {
-        const count = await getPendingCount();
-        setPendingCount(count);
-      };
-      fetchCount();
-      const interval = setInterval(fetchCount, 30000);
-      return () => clearInterval(interval);
+    if (!isAdmin) {
+      setPendingCount(0);
+      return;
     }
+    let active = true;
+    let busy = false;
+    async function fetchCount() {
+      if (!active || busy || document.hidden) return;
+      busy = true;
+      try {
+        const count = await getPendingCount();
+        if (active) setPendingCount(count);
+      } catch {
+        // An account switch can invalidate a request already in flight.
+        if (active) setPendingCount(0);
+      } finally {
+        busy = false;
+      }
+    }
+    void fetchCount();
+    const interval = setInterval(fetchCount, 30000);
+    document.addEventListener("visibilitychange", fetchCount);
+    return () => {
+      active = false;
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", fetchCount);
+    };
   }, [isAdmin]);
 
   // 🔥 МЕНЮ РЕЗИДЕНТА
@@ -88,7 +106,7 @@ export default function Sidebar({ userRole }: { userRole: string }) {
       label: "Видеоуроки",
       icon: Youtube,
       href: "/dashboard/videos",
-      roles: ["superadmin", "admin"],
+      roles: ["superadmin"],
     },
     {
       label: "Модерация",
@@ -107,7 +125,7 @@ export default function Sidebar({ userRole }: { userRole: string }) {
       label: "Все лекторы",
       icon: UserRound,
       href: "/dashboard/authors",
-      roles: ["superadmin", "admin"],
+      roles: ["superadmin"],
     },
     {
       label: "База людей",
@@ -143,11 +161,12 @@ export default function Sidebar({ userRole }: { userRole: string }) {
 
   const NavLink = ({ route }: { route: any }) => {
     const isActive =
-      pathname === route.href || pathname.startsWith(`${route.href}/`);
+      pathname === route.href || (route.href !== "/dashboard" && pathname.startsWith(`${route.href}/`));
     const Icon = route.icon;
     return (
       <Link
         href={route.href}
+          aria-current={isActive ? "page" : undefined}
         className={cn(
           "group flex items-center justify-between gap-x-3 text-sm font-bold px-4 py-3 rounded-2xl transition-all duration-300 relative",
           isActive
@@ -186,8 +205,10 @@ export default function Sidebar({ userRole }: { userRole: string }) {
   return (
     <>
       <button
+        aria-label="Открыть меню"
+        aria-expanded={isOpen}
         onClick={() => setIsOpen(true)}
-        className="lg:hidden fixed top-4 left-4 z-[60] p-2.5 bg-white/80 dark:bg-neutral-900/80 backdrop-blur-xl border border-neutral-200 dark:border-neutral-800 rounded-2xl shadow-lg"
+        className="lg:hidden text-neutral-900 dark:text-neutral-100 fixed top-4 left-4 z-[60] p-2.5 bg-white/80 dark:bg-neutral-900/80 backdrop-blur-xl border border-neutral-200 dark:border-neutral-800 rounded-2xl shadow-lg"
       >
         <Menu size={24} />
       </button>
@@ -224,6 +245,7 @@ export default function Sidebar({ userRole }: { userRole: string }) {
             </div>
           </Link>
           <button
+            aria-label="Закрыть меню"
             onClick={() => setIsOpen(false)}
             className="lg:hidden p-2 text-neutral-400 bg-neutral-100 dark:bg-neutral-900 rounded-full"
           >
@@ -288,12 +310,12 @@ export default function Sidebar({ userRole }: { userRole: string }) {
           )}
         </div>
         <div className="p-4 mt-auto border-t border-neutral-100 dark:border-neutral-800 bg-white dark:bg-neutral-950">
-          <SignOutButton redirectUrl="/sign-in">
+          <ProgramSignOut redirectUrl="/sign-in">
             <button className="flex w-full items-center justify-center gap-3 px-4 py-3.5 rounded-2xl font-bold text-sm text-neutral-500 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 transition-all duration-300">
               <LogOut size={18} />
               <span>Выйти из системы</span>
             </button>
-          </SignOutButton>
+          </ProgramSignOut>
         </div>
       </div>
     </>

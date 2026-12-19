@@ -1,4 +1,5 @@
 import "server-only";
+import {questionnaireStatus} from "@/lib/community/questionnaire";
 import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import {
@@ -108,8 +109,9 @@ export async function miniAppEventDetail(
   const [event] = await tx.select().from(events).where(eq(events.id, id));
   if (!event || !eventVisible(user, event))
     throw new MiniAppAuthError(404, "event_unavailable");
-  const access = communityAccess(user);
-  const [existing] = await tx
+  const ready=questionnaireStatus(user)==="passed";
+  const access = communityAccess(ready?user:null);
+  const [existing] = !ready?[]:await tx
     .select({ row: eventParticipants, attempt: eventPaymentAttempts })
     .from(eventParticipants)
     .leftJoin(
@@ -136,8 +138,8 @@ export async function miniAppEventDetail(
   return {
     event: eventDto(event, await canonicalTelegramEventShareLink(tx, event.id, true)),
     registration,
-    firstName: user.firstName,
-    spouseName: user.spouseName,
+    firstName: ready?user.firstName:null,
+    spouseName: ready?user.spouseName:null,
     extraAdultsLimit: registrationInput.shape.extraAdults.removeDefault().maxValue ?? 0,
     children: access.canRegisterChildren
       ? profileChildren(user.id, user.childrenData).map((c) => ({
@@ -147,7 +149,7 @@ export async function miniAppEventDetail(
       : [],
     canRegisterChildren: access.canRegisterChildren,
     needsGiyurClarification:
-      user.affiliation === "giyur" &&
+      ready && user.affiliation === "giyur" &&
       user.gender === "female" &&
       user.giyurStage !== "completed",
   };

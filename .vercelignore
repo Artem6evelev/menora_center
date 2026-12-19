@@ -1,0 +1,15 @@
+.env
+.env.*
+.vercel
+test-fixture
+tests
+public/review.html
+public/review-gallery
+public/latest-gallery
+public/fixture-local.txt
+public/*-cover.html
+public/guest-*.html
+public/super-review.html
+app/api/test-*
+supabase/.temp
+docs

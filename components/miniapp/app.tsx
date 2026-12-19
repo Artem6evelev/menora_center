@@ -7,6 +7,9 @@ import {
   HeartHandshake,
 } from "lucide-react";
 import { Logo } from "@/components/Logo";
+import GiyurChoice, { type GiyurChoiceValue } from "@/components/community/giyur-choice";
+import { affiliationMessage } from "@/lib/community/policy";
+import QuestionnaireIntro from "@/components/community/questionnaire-intro";
 import { MiniAppHeader, WelcomeCard, ProfileStatusCard, ActionCard, BottomNav, EventSkeleton } from "./ui";
 import { EventListSection } from "./event-list-section";
 import { EventEntry, EventLaunchPreview } from "./event-entry";
@@ -15,12 +18,12 @@ import type { MiniAppLaunch } from "@/lib/telegram/event-launch";
 import { miniAppUiCopy } from "@/lib/telegram/miniapp-ui-copy";
 import { Ticket } from "lucide-react";
 import FilterFields from "@/components/community/filter-fields";
-const ResourceMessage = dynamic(() => import("@/components/community/resource-message"), { loading: () => <EventSkeleton label="Загружаем ресурсы…" /> });
+import RegistrationStopped from "@/components/community/registration-stopped";
+import { communityAccess, FILTER_VERSION } from "@/lib/community/policy";
 import type { Affiliation, Gender } from "@/lib/community/policy";
 import type { MiniAppProfileData } from "@/lib/telegram/miniapp-profile";
 import {
   miniAppDictionaries,
-  miniAppLanguage,
   type MiniAppLanguage,
   type MiniAppCopy,
 } from "@/lib/telegram/miniapp-i18n";
@@ -44,8 +47,23 @@ import { MiniAppContact } from "./contact";
 import { MenorahKidsEntry } from "./kids-entry";
 import type { ChildValue } from "@/components/community/child-editor";
 import { requestMessage } from "./request-message";
+import {
+  clearQuestionnaireDraft, openQuestionnaireDraft, type DraftAnswers, type DraftFields,
+} from "@/lib/telegram/miniapp-draft";
 
 type ProfileResponse = MiniAppProfileData & { ok: true };
+
+// Presentation only. First registration still posts the signed launch, required
+// answers and entire profile together, for independent server-side validation.
+function continueQuestionnaire(data: ProfileResponse, answers: DraftAnswers): ProfileResponse {
+  const profile = { ...data.profile, ...answers,
+    giyurStage: answers.affiliation === "giyur" ? answers.giyurStage : null };
+  const access = communityAccess({ ...profile, filterVersion: FILTER_VERSION,
+    filterCompletedAt: new Date(), isProfileComplete: true });
+  return { ...data, profile, permissions: { ...data.permissions, canEditChildren: access.canManageChildren },
+    summary: { ...data.summary, questionnaireStatus: "partial", nextStep: "profile",
+      affiliation: answers.affiliation, filterCompleted: true } };
+}
 
 export function MiniAppSplash({
   copy = miniAppDictionaries.ru,
@@ -64,28 +82,36 @@ export function MiniAppSplash({
 function FilterForm({
   data,
   copy,
-  onSave, requireGender = false,
+  onSave, onStop,
 }: {
   data: MiniAppProfileData;
   copy: MiniAppCopy;
-  onSave: (input: unknown) => Promise<void>; requireGender?: boolean;
+  onSave: (input: unknown) => Promise<void>; onStop: () => void;
 }) {
+  // A current, explicitly recorded answer needs only its missing clarification.
+  const [clarifying, setClarifying] = useState(data.permissions.needsGiyurStage);
+  const [stage, setStage] = useState<GiyurChoiceValue>(
+    data.summary.filterCompleted ? (data.profile.giyurStage ?? "") : "",
+  );
   const [affiliation, setAffiliation] = useState<Affiliation | "">(
-    data.summary.filterCompleted ? (data.profile.affiliation ?? "") : "",
+    (data.summary.filterCompleted && data.profile.affiliation !== "none") || clarifying ? (data.profile.affiliation ?? "") : "",
   );
   const [gender, setGender] = useState<Gender | "">(
-    data.summary.filterCompleted ? (data.profile.gender ?? "") : "",
+    data.profile.gender ?? "",
   );
   const [pending, setPending] = useState(false),
     [error, setError] = useState("");
   async function submit(event: React.FormEvent) {
     event.preventDefault();
+    if (!affiliation) { setError(affiliationMessage); return; }
+    if (affiliation === "none") { onStop(); return; }
     setPending(true);
     setError("");
     try {
       await onSave({
         affiliation,
-        ...(affiliation === "none" && !requireGender ? {} : { gender }),
+        ...(affiliation === "giyur" ? {giyurStage: stage} : {}),
+        gender,
       });
     } catch (failure) {
       setError(requestMessage(failure, copy));
@@ -94,19 +120,26 @@ function FilterForm({
     }
   }
   return (
-    <form onSubmit={submit} className="space-y-6" data-miniapp-form="filter">
-      <FilterFields
+    <form onSubmit={submit} className="space-y-6" data-miniapp-form="filter"
+      onInvalidCapture={event => {
+        if ((event.target as HTMLInputElement).name === "affiliation") setError(affiliationMessage);
+      }}>
+      {clarifying ? (
+        <button type="button" className="miniapp-text-action" disabled={pending}
+          onClick={() => setClarifying(false)}>{copy.changeFilter}</button>
+      ) : <FilterFields
         affiliation={affiliation}
-        requireGender={requireGender}
         gender={gender}
         copy={copy.filter}
         disabled={pending}
         onAffiliation={(value) => {
+          if (value === "none") { onStop(); return; }
           setAffiliation(value);
           setError("");
         }}
         onGender={setGender}
-      />
+      />}
+      {affiliation === "giyur" && <GiyurChoice value={stage} onChange={setStage} />}
       {error && (
         <p role="alert" className="miniapp-error">
           {error}
@@ -115,9 +148,7 @@ function FilterForm({
       <div className="miniapp-form-actions"><button
         type="submit"
         className="miniapp-primary w-full"
-        disabled={
-          pending || !affiliation || ((affiliation !== "none" || requireGender) && !gender)
-        }
+        disabled={pending}
       >
         {pending ? copy.saving : copy.next}
         <ArrowRight size={18} aria-hidden="true" className="rtl:rotate-180" />
@@ -137,12 +168,30 @@ export default function MiniApp({ preview = false }: { preview?: boolean }) {
   }, []);
   const [launchEvent, setLaunchEvent] = useState<MiniAppLaunch["event"]>(null);
   const [entryGate, setEntryGate] = useState(false), [onboardingStarted, setOnboardingStarted] = useState(false);
-  const [openProfile, setOpenProfile] = useState(false), [entryApproved, setEntryApproved] = useState(false);
+  const [stopNow, setStopNow] = useState(false), [entryApproved, setEntryApproved] = useState(false);
   const [onlyOpenEvents, setOnlyOpenEvents] = useState(false);
   const [initialEvent, setInitialEvent] = useState<string>();
   // Navigation hint only: profile completion and Kids permissions still apply.
-  const intendedSection = useRef<"kids" | null>(null);
+  const intendedSection = useRef<"kids"|"events"|"registrations" | null>(null);
   const bootSequence = useRef(0);
+  const launchSignal = useRef<AbortSignal>();
+  const draft = useRef<Awaited<ReturnType<typeof openQuestionnaireDraft>>>();
+  const localAnswers = useRef<DraftAnswers>();
+  const localFields = useRef<DraftFields>();
+  const [draftFailed, setDraftFailed] = useState(false);
+  const discardDraft = useCallback(() => {
+    localAnswers.current = undefined;
+    localFields.current = undefined;
+    if (draft.current) draft.current.clear();
+    else clearQuestionnaireDraft();
+  }, []);
+  const saveFields = useCallback((fields?: DraftFields) => {
+    localFields.current = fields;
+    const store = draft.current;
+    void store?.save({ answers: localAnswers.current, fields }).catch(() => {
+      if (draft.current === store) setDraftFailed(true);
+    });
+  }, []);
   const mutations = useRef(new Set<AbortController>());
   const cancelMutations = useCallback(() => {
     for (const controller of mutations.current) controller.abort();
@@ -150,7 +199,7 @@ export default function MiniApp({ preview = false }: { preview?: boolean }) {
   }, []);
   const activeSequence = bootSequence.current;
   const [instanceCache] = useState(() => createMiniAppCache());
-  const language: MiniAppLanguage = "ru";
+
   const [status, setStatus] = useState<
       "loading" | "ready" | "outside" | "error" | "logout"
     >("loading");
@@ -164,12 +213,15 @@ export default function MiniApp({ preview = false }: { preview?: boolean }) {
   const [actionError, setActionError] = useState(""),
     [busy, setBusy] = useState(false),
     [saved, setSaved] = useState(false);
+  const language: MiniAppLanguage = "ru";
   const copy = miniAppDictionaries[language], nextStep = data?.summary.nextStep;
-  // Visible navigation is not admission: incomplete/none profiles keep their gate.
-  const protectedView = view === "kids" || (view === "registrations" && !data?.summary.profileComplete);
-  const admittedScreen = onboardingStarted ? view === "filter" ? "filter" : openProfile ? (!data?.summary.profileComplete || !data?.profile.gender ? "profile" : view ?? "events") : !data?.summary.filterCompleted ? "filter" : !data?.summary.profileComplete ? (openProfile || nextStep !== "resources" ? "profile" : "resources") : view ?? "home"
-    : protectedView && nextStep !== "home" ? nextStep : view ?? "home";
-  const screen = launchEvent && !entryApproved && !onboardingStarted && nextStep !== "home" && !(launchEvent.admissionPolicy === "open" && data?.summary.profileComplete && data.profile.gender) ? "entry" : admittedScreen;
+  const stopped = stopNow || (nextStep === "resources" && view !== "filter");
+  const mandatory = nextStep !== "home";
+  const showPublicEvent = !!launchEvent && !entryApproved && !onboardingStarted && mandatory
+    && nextStep !== "resources";
+  const screen = stopped ? "resources" : showPublicEvent ? "entry"
+    : mandatory ? (view === "filter" || nextStep === "resources" ? "filter" : nextStep)
+    : view ?? "home";
   const uiCopy = miniAppUiCopy[language];
   const accept = useCallback(
     (result: { data: ProfileResponse; tag?: string }) => {
@@ -202,15 +254,18 @@ export default function MiniApp({ preview = false }: { preview?: boolean }) {
   useEffect(() => {
     const controller = new AbortController(),
       sequence = ++bootSequence.current;
+    launchSignal.current = controller.signal;
     const timer = setTimeout(() => {
       void (async () => {
         instanceCache.clear();
         cancelMutations(); tag.current = undefined;
         setBusy(false); setDirty(false); setSaved(false);
+        draft.current = undefined; localAnswers.current = undefined; localFields.current = undefined;
+        setDraftFailed(false);
         setData(null);
         setLaunchEvent(null);
         setEntryGate(false);
-        setOnboardingStarted(false); setOpenProfile(false); setEntryApproved(false); setOnlyOpenEvents(false);
+        setOnboardingStarted(false); setStopNow(false); setEntryApproved(false); setOnlyOpenEvents(false);
         setInitialEvent(undefined);
         intendedSection.current = null;
         setStatus("loading");
@@ -218,6 +273,7 @@ export default function MiniApp({ preview = false }: { preview?: boolean }) {
         const app = await loadTelegramWebApp(controller.signal);
         if (controller.signal.aborted) return;
         if (!app?.initData) {
+          discardDraft();
           setStatus("outside");
           return;
         }
@@ -227,7 +283,7 @@ export default function MiniApp({ preview = false }: { preview?: boolean }) {
         bridge.current = connectMiniAppBridge(app, root.current, (state) => {
           if (state.active && app.initData !== boundInitData) {
             // Invalidate immediately, before React schedules the next effect.
-            controller.abort(); bootSequence.current++; instanceCache.clear(); cancelMutations();
+            discardDraft(); controller.abort(); bootSequence.current++; instanceCache.clear(); cancelMutations();
             setBusy(false); setDirty(false); setSaved(false);
             tag.current = undefined; setData(null); setStatus("loading"); setRetry(n => n + 1); return;
           }
@@ -248,6 +304,25 @@ export default function MiniApp({ preview = false }: { preview?: boolean }) {
         });
         markMiniApp("start-response");
         if (!controller.signal.aborted && sequence === bootSequence.current) {
+          if (result.data.newUser || result.data.summary.nextStep === "profile") {
+            try {
+              const store = await openQuestionnaireDraft(boundInitData, result.data.profileVersion, controller.signal);
+              if (controller.signal.aborted || sequence !== bootSequence.current) return;
+              draft.current = store;
+              const saved = store?.restored;
+              if (result.data.newUser && saved?.answers) {
+                localAnswers.current = saved.answers;
+                result.data = { ...result.data, ...continueQuestionnaire(result.data, saved.answers) };
+              }
+              if (saved && result.data.summary.nextStep === "profile") {
+                localFields.current = saved.fields;
+                setOnboardingStarted(true);
+              }
+            } catch {
+              if (controller.signal.aborted || sequence !== bootSequence.current) return;
+              discardDraft(); setDraftFailed(true);
+            }
+          } else discardDraft();
           const kidsRequested = result.data.destination === "kids";
           const launch = result.data.launchEvent;
           if (launch) {
@@ -259,7 +334,7 @@ export default function MiniApp({ preview = false }: { preview?: boolean }) {
           accept(result);
           setLaunchEvent(launch);
           setInitialEvent(launch?.id);
-          intendedSection.current = !launch && kidsRequested ? "kids" : null;
+          intendedSection.current = !launch && kidsRequested ? "kids" : launch || params.get("view")==="events"?"events":null;
           setView(launch ? "events" : intendedSection.current ?? (params.get("view") === "events" ? "events" : null));
           if (result.data.eventUnavailable) setActionError("event_unavailable");
           markMiniApp("ready");
@@ -267,6 +342,7 @@ export default function MiniApp({ preview = false }: { preview?: boolean }) {
         }
       })().catch((error) => {
         if (!controller.signal.aborted) {
+          if (error instanceof MiniAppRequestError && [401, 403].includes(error.status)) discardDraft();
           setActionError(
             error instanceof MiniAppRequestError ? error.code : "generic",
           );
@@ -282,7 +358,7 @@ export default function MiniApp({ preview = false }: { preview?: boolean }) {
       bridge.current?.dispose();
       bridge.current = null;
     };
-  }, [retry, accept, instanceCache, cancelMutations]);
+  }, [retry, accept, instanceCache, cancelMutations, discardDraft]);
   useEffect(() => {
     if (status !== "ready" || screen !== "home") return;
     const preload = () => { void Promise.all([import("./events"), import("./kids")]).catch(() => {}); };
@@ -322,15 +398,15 @@ export default function MiniApp({ preview = false }: { preview?: boolean }) {
         setLaunchEvent(null);
       }
       setDirty(false); if (!preserveOnboarding) setEntryApproved(false);
-      setOnboardingStarted(preserveOnboarding || next === "profile"); setOpenProfile(preserveOnboarding ? openProfile : next === "profile");
+      setOnboardingStarted(preserveOnboarding || next === "profile");
       setView(next);
       setSaved(false);
       setActionError("");
       window.scrollTo({ top: 0, behavior: "instant" });
     },
-    [busy, dirty, copy.unsaved, launchEvent, data?.summary.nextStep, onboardingStarted, openProfile],
+    [busy, dirty, copy.unsaved, launchEvent, data?.summary.nextStep, onboardingStarted],
   );
-  const canGoBack = status === "ready" && !!view;
+  const canGoBack = status === "ready" && !!view && !mandatory;
   useEffect(
     () =>
       bridge.current?.back(
@@ -362,10 +438,31 @@ export default function MiniApp({ preview = false }: { preview?: boolean }) {
     const controller = beginMutation();
     setBusy(true);
     try {
+      if (!data) throw new MiniAppRequestError(401, "unauthenticated");
+      if (data.newUser && filterOnly) {
+        // Until the complete eligible form is submitted there is no database identity.
+        const { draftAnswers } = await import("@/lib/telegram/miniapp-draft-schema");
+        assertCurrentMutation(controller);
+        const answers = draftAnswers.parse(input);
+        localAnswers.current = answers;
+        const next = continueQuestionnaire({ ...data, ok: true }, answers);
+        if (!next.permissions.canEditChildren && localFields.current) delete localFields.current.childrenData;
+        saveFields(localFields.current);
+        setData(next);
+        setView("profile");
+        setOnboardingStarted(true);
+        window.scrollTo({top: 0, behavior: "instant"});
+        return;
+      }
       const persist = () =>
         miniAppRequest<ProfileResponse>(filterOnly ? "filter" : "profile", {
-          body: !filterOnly && openProfile ? { ...(input as object), ...(launchEvent ? { openEventId: launchEvent.id } : { ordinaryProfile: true }) } : input,
-          tag: tag.current,
+          body: data.newUser ? {
+            initData: bridge.current?.rawInitData(),
+            answers: { affiliation: data.profile.affiliation, gender: data.profile.gender,
+              ...(data.profile.affiliation === "giyur" ? {giyurStage: data.profile.giyurStage} : {}) },
+            profile: input,
+          } : input,
+          tag: data.newUser ? undefined : tag.current,
           signal: controller.signal,
         });
       let result;
@@ -374,7 +471,7 @@ export default function MiniApp({ preview = false }: { preview?: boolean }) {
       } catch (error) {
         if (
           !(error instanceof MiniAppRequestError) ||
-          error.status !== 401 ||
+          data.newUser || error.status !== 401 ||
           !bridge.current
         )
           throw error;
@@ -388,17 +485,61 @@ export default function MiniApp({ preview = false }: { preview?: boolean }) {
         result = await persist();
       }
       assertCurrentMutation(controller);
+      discardDraft();
+      if (result.data.summary.nextStep === "profile" && bridge.current && launchSignal.current) {
+        // The server just committed a new filter revision for a returning user.
+        // Use that revision for subsequent edits, never restore the previous one.
+        draft.current?.dispose();
+        draft.current = undefined;
+        try {
+          const store = await openQuestionnaireDraft(bridge.current.rawInitData(), result.data.profileVersion, launchSignal.current);
+          assertCurrentMutation(controller);
+          draft.current = store;
+        } catch {
+          assertCurrentMutation(controller);
+          setDraftFailed(true);
+        }
+      }
       accept(result);
-      if (!filterOnly) setOnboardingStarted(false);
       instanceCache.invalidate("events", "registrations", "kids");
       setDirty(false);
-      if (launchEvent && result.data.summary.profileComplete && (openProfile || result.data.summary.nextStep === "home")) { setInitialEvent(launchEvent.id); setView("events"); setOnboardingStarted(false); }
-      else setView(intendedSection.current ?? null);
-      setSaved(!filterOnly || !!launchEvent && result.data.summary.nextStep === "home");
+      const admitted = result.data.summary.nextStep === "home";
+      setSaved(admitted);
+      if (admitted) {
+        setLaunchEvent(null);
+        setEntryApproved(false);
+        setInitialEvent(undefined);
+        setOnboardingStarted(false);
+        setOnlyOpenEvents(false);
+        intendedSection.current = null;
+        const url = new URL(window.location.href);
+        for (const key of ["event", "campaign", "view", "section"]) url.searchParams.delete(key);
+        window.history.replaceState(window.history.state, "", url);
+      }
+      setView(null);
       window.scrollTo({ top: 0, behavior: "instant" });
     } finally {
       mutations.current.delete(controller);
       if (activeSequence === bootSequence.current) setBusy(false);
+    }
+  }
+  function stopRegistration() {
+    discardDraft();
+    if (data?.newUser) {
+      setData({ ...data,
+        profile: { ...data.profile, affiliation: null, gender: null, giyurStage: null },
+        summary: { ...data.summary, filterCompleted: false, affiliation: null,
+          questionnaireStatus: "required", nextStep: "filter" },
+        permissions: { canEditChildren: false, needsGiyurStage: false },
+      });
+    }
+    setStopNow(true);
+    setView(null);
+    setSaved(false);
+    setActionError("");
+    window.scrollTo({ top: 0, behavior: "instant" });
+    if (data && !data.newUser && data.profile.affiliation !== "none") {
+      void save({affiliation: "none"}, true).catch(() => setActionError("generic"));
     }
   }
   async function logout() {
@@ -410,6 +551,7 @@ export default function MiniApp({ preview = false }: { preview?: boolean }) {
     try {
       await miniAppRequest("logout", { body: {}, signal: controller.signal });
       assertCurrentMutation(controller);
+      discardDraft();
       instanceCache.clear();
       setData(null);
       tag.current = undefined;
@@ -427,7 +569,7 @@ export default function MiniApp({ preview = false }: { preview?: boolean }) {
   async function saveKidsChildren(children: ChildValue[], expectedVersion: string) {
     if (!data || data.profileVersion !== expectedVersion) throw new MiniAppRequestError(409, "profile_changed");
     const controller = beginMutation();
-    const { affiliation: _affiliation, gender: _gender, ...fields } = data.profile;
+    const { affiliation: _affiliation, gender: _gender, giyurStage: _stage, ...fields } = data.profile;
     setBusy(true);
     try {
       const result = await miniAppRequest<ProfileResponse>("profile", { body: { ...fields, hasChildren: children.length > 0, childrenData: children }, tag: expectedVersion, signal: controller.signal });
@@ -450,7 +592,7 @@ export default function MiniApp({ preview = false }: { preview?: boolean }) {
       data-menorah-surface="miniapp"
       data-screen={status === "ready" ? screen : status}
       lang={language}
-      dir="ltr"
+      dir={"ltr"}
     >
       <div className="miniapp-frame">
         <MiniAppHeader />
@@ -492,7 +634,7 @@ export default function MiniApp({ preview = false }: { preview?: boolean }) {
           ) : data && screen === "entry" && launchEvent ? (
             <><WelcomeCard language={language} /><EventEntry event={launchEvent} language={language} gate={entryGate} onProceed={(assessment) => {
               if (activeSequence !== bootSequence.current) return;
-              setEntryApproved(true); setOpenProfile(assessment.reason === "open"); setOnboardingStarted(true);
+              setEntryApproved(true); setOnboardingStarted(true);
               if (!assessment.profileRequired) { setInitialEvent(launchEvent.id); setView("events"); }
               window.scrollTo({ top: 0, behavior: "instant" });
             }} onOpenEvents={() => { setOnlyOpenEvents(true); navigate("events"); }} /></>
@@ -532,11 +674,19 @@ export default function MiniApp({ preview = false }: { preview?: boolean }) {
                 if (activeSequence !== bootSequence.current) return;
                 const url = new URL(window.location.href); url.searchParams.set("event", event.id); url.searchParams.delete("section"); url.searchParams.delete("campaign"); window.history.replaceState(window.history.state, "", url);
                 setEntryApproved(true); setLaunchEvent({ ...event, lead: event.description?.replace(/<[^>]*>/g, "").slice(0, 280) ?? "" });
-                setInitialEvent(event.id); setOpenProfile(event.admissionPolicy === "open"); setOnboardingStarted(true);
+                setInitialEvent(event.id); setOnboardingStarted(true);
                 setView(!data.summary.filterCompleted ? "filter" : "profile");
               }}
             /></Suspense>
             </>
+          ) : data && stopped ? (
+            <section className="miniapp-panel">
+              <RegistrationStopped pending={busy} onChange={() => {
+                setStopNow(false); setView("filter"); setOnboardingStarted(true); setActionError("");
+                window.scrollTo({top: 0, behavior: "instant"});
+              }} />
+              {!data.newUser && <button type="button" className="miniapp-text-action mt-5" disabled={busy} onClick={() => void logout()}>{copy.logout}</button>}
+            </section>
           ) : data ? (
             <section className="miniapp-panel">
               {canGoBack && (
@@ -549,7 +699,7 @@ export default function MiniApp({ preview = false }: { preview?: boolean }) {
                   {copy.back}
                 </button>
               )}
-              <div className="miniapp-intro">
+              {!mandatory&&<div className="miniapp-intro">
                 {data.summary.nextStep !== "home" && screen !== "resources" && <p className="miniapp-helper">{uiCopy.identity}</p>}
                 <p className="miniapp-eyebrow">
                   {screen === "filter"
@@ -566,11 +716,13 @@ export default function MiniApp({ preview = false }: { preview?: boolean }) {
                       ? copy.profileIntro
                       : copy.resourcesIntro}
                 </p>
-              </div>
+              </div>}
+              {mandatory && <><QuestionnaireIntro resume={data.summary.questionnaireStatus !== "required"} />{!data.newUser && <button type="button" disabled={busy} onClick={()=>void logout()} className="underline">{copy.logout}</button>}</>}
+              <div id="questionnaire" className="scroll-mt-6 mt-5" />
               {screen === "filter" ? (
                 <FilterForm
                   data={data}
-                  requireGender={openProfile}
+                  onStop={stopRegistration}
                   copy={copy}
                   onSave={(input) => save(input, true)}
                 />
@@ -578,11 +730,14 @@ export default function MiniApp({ preview = false }: { preview?: boolean }) {
                 <>
                   <MiniAppProfileForm
                     data={data}
-                    openRegistration={openProfile}
                     copy={copy}
                     onDirty={setDirty}
+                    draft={mandatory ? localFields.current : undefined}
+                    onDraft={mandatory ? saveFields : undefined}
                     onSave={(input) => save(input, false)}
                   />
+                  {draftFailed && mandatory && <p role="status" className="miniapp-muted">Черновик недоступен. Заполните анкету до перезагрузки страницы.</p>}
+                  {!mandatory && !data.newUser && <VideoPreference data={data} update={changes => setData(current => current && { ...current, ...changes })} />}
                   <button
                     type="button"
                     className="miniapp-text-action mt-5"
@@ -592,32 +747,7 @@ export default function MiniApp({ preview = false }: { preview?: boolean }) {
                     {copy.changeFilter}
                   </button>
                 </>
-              ) : (
-                <>
-                  <ResourceMessage
-                    paragraphs={copy.resourceParagraphs}
-                    labels={copy.resourceLabels}
-                    title={copy.resourcesLabel}
-                    external={copy.external}
-                  />
-                  <MiniAppContact className="miniapp-primary mt-6" />
-                  <div className="flex flex-wrap gap-4 mt-5">
-                    <button
-                      className="miniapp-text-action"
-                      onClick={() => navigate("filter")}
-                    >
-                      {copy.changeFilter}
-                    </button>
-                    <button
-                      className="miniapp-text-action"
-                      disabled={busy}
-                      onClick={() => void logout()}
-                    >
-                      {copy.logout}
-                    </button>
-                  </div>
-                </>
-              )}
+              ) : null}
             </section>
           ) : null}
           {status === "ready" && actionError && (
@@ -626,10 +756,55 @@ export default function MiniApp({ preview = false }: { preview?: boolean }) {
             </p>
           )}
         </main>
-        {status === "ready" && data && (
+        {status === "ready" && data && !mandatory && !stopped && (
           <BottomNav language={language} view={view === "filter" ? "profile" : view ?? intendedSection.current} navigate={navigate} />
         )}
       </div>
     </div>
+  );
+}
+
+function VideoPreference({ data, update }: {
+  data: MiniAppProfileData;
+  update: (changes: Pick<MiniAppProfileData, "announcementStatus" | "videoNotifications">) => void;
+}) {
+  const [pending, setPending] = useState(false);
+  const [message, setMessage] = useState("");
+  const subscribed = data.announcementStatus === "subscribed";
+  const blocked = data.announcementStatus === "blocked";
+  async function save(enabled: boolean, videos: boolean) {
+    if (pending) return;
+    setPending(true);
+    setMessage("");
+    try {
+      const { data: result } = await miniAppRequest<{
+        status: MiniAppProfileData["announcementStatus"];
+        videoNotifications: boolean;
+      }>("subscription", {body: {subscribed: enabled, videoNotifications: videos}});
+      update({ announcementStatus: result.status, videoNotifications: result.videoNotifications });
+      setMessage(result.status === "blocked" ? "Разблокируйте бота в Telegram." : "Настройки сохранены.");
+    } catch {
+      setMessage("Не удалось изменить подписку. Попробуйте ещё раз.");
+    } finally {
+      setPending(false);
+    }
+  }
+  if (!data.announcementStatus) return (
+    <p data-video-preferences role="status">Не удалось узнать статус анонсов. Откройте приложение ещё раз.</p>
+  );
+  return (
+    <fieldset data-video-preferences disabled={pending || blocked} className="mt-6 space-y-2 border-t pt-4">
+      <legend className="pt-5 font-bold">Уведомления в Telegram</legend>
+      <label className="flex min-h-11 items-center gap-3">
+        <input type="checkbox" className="size-5 accent-[#ffb800]" checked={subscribed} onChange={event => void save(event.target.checked, false)} />
+        Подписка на рассылки
+      </label>
+      <label className="flex min-h-11 items-center gap-3">
+        <input type="checkbox" className="size-5 accent-[#ffb800]" disabled={!subscribed} checked={subscribed && data.videoNotifications} onChange={event => void save(true, event.target.checked)} />
+        Новые видео
+      </label>
+      {!subscribed && <p className="text-sm">{blocked ? "Сначала разблокируйте бота в Telegram." : "Для уведомлений об уроках сначала включите подписку."}</p>}
+      <p role="status" className="text-sm">{pending ? "Сохраняем…" : message}</p>
+    </fieldset>
   );
 }

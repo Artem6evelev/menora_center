@@ -205,7 +205,7 @@ export default function EventsPageClient({
 
         <div className="flex items-center gap-3 shrink-0">
           <Popover>
-            <PopoverTrigger asChild>
+            <PopoverTrigger asChild aria-controls="events-date-picker">
               <button
                 className={cn(
                   "flex items-center gap-2 px-4 py-2 rounded-full border text-sm font-bold transition-all",
@@ -221,6 +221,7 @@ export default function EventsPageClient({
               </button>
             </PopoverTrigger>
             <PopoverContent
+              id="events-date-picker"
               className="w-auto p-0 rounded-[32px] shadow-2xl border-none overflow-hidden"
               align="center"
             >

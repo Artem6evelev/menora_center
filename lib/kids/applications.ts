@@ -3,6 +3,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { kidsApplications, users } from "@/lib/db/schema";
+import { questionnaireStatus } from "@/lib/community/questionnaire";
 import { communityAccess } from "@/lib/community/policy";
 import { profileChildren } from "@/lib/community/children";
 import { CommunityError } from "@/lib/community/errors";
@@ -23,7 +24,7 @@ export async function createKidsApplicationForUser(tx: KidsTransaction, actor: {
   if (!parsed.success) throw new KidsApplicationError("invalid_kids_application", "Выберите программу и сохранённых детей из своего профиля");
   const [fresh] = await tx.select().from(users).where(eq(users.id, actor.id)).for("update");
   const access = communityAccess(fresh);
-  if (!fresh || !access.canRegisterChildren || !access.canManageChildren) throw new KidsApplicationError("kids_access_denied", "Запись детей доступна через профиль мамы с заполненной анкетой");
+  if (!fresh || questionnaireStatus(fresh)!=="passed" || !access.canRegisterChildren || !access.canManageChildren) throw new KidsApplicationError("kids_access_denied", "Запись детей доступна через профиль мамы с заполненной анкетой");
   const normalized = profileChildren(fresh.id, fresh.childrenData);
   const stored = Array.isArray(fresh.childrenData) ? fresh.childrenData : [];
   const selected = parsed.data.childIds.map(id => {

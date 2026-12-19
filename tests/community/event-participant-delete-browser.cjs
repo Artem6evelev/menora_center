@@ -1,6 +1,6 @@
 /* Actual CRM page -> server action -> isolated SQL, with synthetic Clerk identity. */
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
-const { chromium } = require('/tmp/menora-browser-runtime/node_modules/playwright');
+const { chromium } = require('playwright');
 const base = process.env.COMMUNITY_BROWSER_BASE || 'http://127.0.0.1:3372';
 const out = process.env.COMMUNITY_TEST_OUTPUT || '/tmp/menora-event-delete-browser';
 assert.ok(['127.0.0.1', 'localhost'].includes(new URL(base).hostname));

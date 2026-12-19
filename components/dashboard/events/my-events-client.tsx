@@ -1,6 +1,7 @@
 // components/dashboard/events/my-events-client.tsx
 "use client";
 
+import NextImage from "next/image";
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -153,9 +154,9 @@ export default function MyEventsClient({
                       className="bg-white dark:bg-neutral-900 rounded-[32px] p-4 sm:p-6 flex flex-col sm:flex-row gap-6 border border-neutral-200/50 dark:border-neutral-800 shadow-sm hover:shadow-lg transition-shadow items-start sm:items-center"
                     >
                       <div className="w-full sm:w-28 sm:h-28 aspect-[4/3] sm:aspect-square bg-neutral-100 dark:bg-neutral-800 rounded-[20px] overflow-hidden shrink-0">
-                        <img
+                        <NextImage unoptimized width={960} height={540}
                           src={
-                            item.event.imageUrl || "/default-event-poster.png"
+                            item.event.imageUrl || "/landing/landing-event.webp"
                           }
                           alt={item.event.title}
                           className="w-full h-full object-cover"

@@ -1,5 +1,6 @@
 "use client";
 
+import NextImage from "next/image";
 import { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -147,7 +148,7 @@ export default function PublicServiceCard({
         </button>
 
         <div className="relative w-full h-56 sm:h-72 shrink-0">
-          <img
+          <NextImage unoptimized width={960} height={540}
             src={serviceImageUrl}
             alt={service.title}
             className="w-full h-full object-cover"
@@ -229,7 +230,7 @@ export default function PublicServiceCard({
         onClick={() => setIsModalOpen(true)}
         className="group relative rounded-[32px] overflow-hidden aspect-[3/4] bg-neutral-100 shadow-sm transition-all duration-500 hover:shadow-2xl cursor-pointer isolate"
       >
-        <img
+        <NextImage unoptimized width={960} height={540}
           src={serviceImageUrl}
           alt={service.title}
           className="absolute inset-0 w-full h-full object-cover transition-transform duration-700 group-hover:scale-110 -z-10"

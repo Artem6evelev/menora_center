@@ -23,7 +23,7 @@ export default function CityPicker({ value, cityId, onChange, id = 'profile-city
   useEffect(() => { if (open && items[active]) document.getElementById(`${listId}-${active}`)?.scrollIntoView({ block: 'nearest' }); }, [active, items, open, listId]);
   function select(city: City) { onChange(city.name, city.id); setOpen(false); input.current?.focus(); }
   return <div className="relative min-w-0">
-    <input ref={input} id={id} role="combobox" aria-autocomplete="list" aria-expanded={open} aria-controls={listId} aria-activedescendant={open && items[active] ? `${listId}-${active}` : undefined}
+    <input ref={input} id={id} role="combobox" aria-autocomplete="list" aria-expanded={open} aria-controls={open ? listId : undefined} aria-activedescendant={open && items[active] ? `${listId}-${active}` : undefined}
       required={required} autoComplete="off" value={value} onFocus={() => { if (!cityId) setOpen(true); }} onBlur={() => setOpen(false)}
       onChange={event => { onChange(event.target.value, null); setOpen(true); }}
       onKeyDown={event => {

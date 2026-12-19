@@ -1,305 +1,348 @@
 "use client";
 
-import { useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { useState, useTransition } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { ArrowUpRight, Pencil, Plus, RefreshCw, Send } from "lucide-react";
+import type { getAdminVideos } from "@/actions/video";
+import { youtubeId } from "@/lib/media";
+import { translate, type Locale } from "@/lib/locale";
 import {
-  Youtube,
-  Plus,
-  Trash2,
-  Loader2,
-  Link as LinkIcon,
-  UserRound,
-  Pencil,
-  X,
-  Save,
-  Tag,
-} from "lucide-react";
-import { addVideo, deleteVideo, updateVideo } from "@/actions/video";
+  Avatar,
+  LibrarySearch,
+  LessonCover,
+  box,
+  panel,
+  primary,
+  secondary,
+  muted,
+  root,
+  useMediaAction,
+} from "./media-ui";
+import LessonEditor from "./lesson-editor";
+
+export type VideoRow = Awaited<ReturnType<typeof getAdminVideos>>[number] & {
+  matchesOwner: boolean;
+};
+export type Lecturer = {
+  id: string;
+  name: string;
+  active: boolean;
+  slug: string;
+  photo: string | null;
+};
+
+function NotificationStats({ video, lang }: { video: VideoRow; lang: Locale }) {
+  const t = translate(lang);
+  const p = video.stats;
+  const labels: Record<string, string> = {
+    none: t("Не отправлялось", "Not sent", "לא נשלח"),
+    queued: t("В очереди", "Queued", "בתור"),
+    sending: t("Отправляется", "Sending", "בשליחה"),
+    done: t("Завершено", "Completed", "הושלם"),
+    partial: t("Частично завершено", "Partially completed", "הושלם חלקית"),
+    error: t("Ошибка", "Error", "שגיאה"),
+  };
+  return (
+    <div className={muted + " text-xs"}>
+      <div className="flex items-center gap-1.5">
+        <Send size={13} className="shrink-0" />
+        <span>
+          Telegram · {labels[video.notification]}
+          {p && p.count > 0 ? " · " + p.delivered + "/" + p.count : ""}
+        </span>
+      </div>
+      {p && (
+        <details className="mt-2">
+          <summary className="cursor-pointer font-semibold">
+            {t("Статистика уведомлений", "Delivery details", "פרטי משלוח")}
+          </summary>
+          <dl className="grid grid-cols-[1fr_auto] gap-x-2 gap-y-1 mt-2 tabular-nums">
+            <dt>{t("Получатели", "Recipients", "נמענים")}</dt>
+            <dd>{p.count}</dd>
+            <dt>{labels.queued}</dt>
+            <dd>{p.queued}</dd>
+            <dt>{labels.sending}</dt>
+            <dd>{p.sending}</dd>
+            <dt>{t("Доставлено", "Delivered", "נמסר")}</dt>
+            <dd>{p.delivered}</dd>
+            <dt>{t("Пропущено", "Skipped", "דולג")}</dt>
+            <dd>{p.skipped}</dd>
+            <dt>{t("Ошибки", "Failed", "שגיאות")}</dt>
+            <dd>{p.failed}</dd>
+            <dt>{t("Результат неизвестен", "Unknown", "לא ידוע")}</dt>
+            <dd>{p.unknown}</dd>
+          </dl>
+        </details>
+      )}
+    </div>
+  );
+}
+
+function LessonCard({
+  video,
+  author,
+  lang,
+  edit,
+}: {
+  video: VideoRow;
+  author?: Lecturer;
+  lang: Locale;
+  edit: () => void;
+}) {
+  const t = translate(lang);
+  const key = youtubeId(video.link);
+  const published = video.status === "published" && video.isPublished;
+  const visible =
+    !!key &&
+    published &&
+    video.matchesOwner &&
+    (!video.youtubeId || key === video.youtubeId) &&
+    (author?.active || (!video.authorProfileId && !video.authorId));
+  const status = visible
+    ? t("Опубликовано", "Published", "פורסם")
+    : published
+      ? t("Скрыто", "Hidden", "מוסתר")
+      : video.status === "pending"
+        ? t("На проверке", "In review", "בבדיקה")
+        : video.status === "rejected"
+          ? t("Отклонено", "Rejected", "נדחה")
+          : t("Черновик", "Draft", "טיוטה");
+  const title = (
+    <>
+      <LessonCover id={key} src={video.imageUrl} />
+      <div className="px-4 pt-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span
+            className={
+              "rounded-md px-2 py-1 font-semibold " +
+              (visible
+                ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                : "bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300")
+            }
+          >
+            {status}
+          </span>
+          <time
+            className="text-neutral-600 dark:text-neutral-400"
+            dateTime={new Date(video.createdAt).toISOString()}
+          >
+            {new Intl.DateTimeFormat(lang, {
+              timeZone: "Asia/Jerusalem",
+              dateStyle: "medium",
+            }).format(new Date(video.createdAt))}
+          </time>
+        </div>
+        <h2 className="font-bold leading-snug line-clamp-2">{video.title}</h2>
+      </div>
+    </>
+  );
+  return (
+    <article className={panel + " flex flex-col overflow-hidden"}>
+      {visible ? (
+        <Link
+          href={"/lessons/" + video.id}
+          className="hover:underline focus-visible:outline-offset-[-2px]"
+        >
+          {title}
+        </Link>
+      ) : (
+        title
+      )}
+      <div className="p-4 flex flex-col flex-1 gap-3">
+        <div className="flex items-center gap-2">
+          <Avatar name={author?.name || ""} src={author?.photo} size={26} />
+          <p className={muted + " truncate"}>
+            {author?.name || t("Автор не указан", "No author", "ללא מחבר")}
+          </p>
+        </div>
+        <NotificationStats video={video} lang={lang} />
+        <div className="flex items-center flex-wrap justify-between gap-2 mt-auto pt-2">
+          <button className={secondary} onClick={edit}>
+            <Pencil size={15} />
+            {t("Изменить", "Edit", "עריכה")}
+          </button>
+          {visible && (
+            <Link
+              className="inline-flex items-center py-2.5 text-sm font-semibold gap-1 hover:underline"
+              href={"/lessons/" + video.id}
+            >
+              {t("На сайте", "View", "צפייה")} <ArrowUpRight size={15} />
+            </Link>
+          )}
+        </div>
+      </div>
+    </article>
+  );
+}
 
 export default function AdminVideosClient({
   initialVideos,
   authors,
+  lang,
+  selected,
+  startEditor,
 }: {
-  initialVideos: any[];
-  authors: { id: string; name: string }[];
+  initialVideos: VideoRow[];
+  authors: Lecturer[];
+  lang: Locale;
+  selected?: string;
+  startEditor: boolean;
 }) {
-  const [title, setTitle] = useState("");
-  const [link, setLink] = useState("");
-  const [authorId, setAuthorId] = useState("");
-  const [category, setCategory] = useState(""); // <-- Стейт для категории
-  const [isLoading, setIsLoading] = useState(false);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const router = useRouter();
+  const [refreshing, refresh] = useTransition();
+  const action = useMediaAction(lang);
+  const { t, status, clear } = action;
+  const [author, setAuthor] = useState(selected || "");
+  const [query, setQuery] = useState("");
+  const [recent, setRecent] = useState("");
+  const [editing, setEditing] = useState<{
+    row: VideoRow | null;
+    profileId: string;
+  } | null>(startEditor ? { row: null, profileId: selected || "" } : null);
+  const byId = new Map(authors.map((a) => [a.id, a]));
+  const list = initialVideos
+    .filter(
+      (v) =>
+        (!author || v.authorProfileId === author) &&
+        [
+          v.title,
+          v.category,
+          byId.get(v.authorProfileId || "")?.name,
+          v.link,
+        ].some((part) =>
+          part?.toLowerCase().includes(query.trim().toLowerCase()),
+        ),
+    )
+    .sort((a, b) => Number(b.id === recent) - Number(a.id === recent));
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!title.trim() || !link.trim()) return;
-
-    setIsLoading(true);
-
-    // Сохраняем результат ответа от сервера
-    const result = editingId
-      ? await updateVideo(
-          editingId,
-          title,
-          link,
-          authorId || null,
-          category || null,
-        )
-      : await addVideo(title, link, authorId || null, category || null);
-
-    // Если всё успешно - сбрасываем форму, если ошибка - показываем Alert
-    if (result.success) {
-      resetForm();
-    } else {
-      alert("Ошибка сохранения: " + result.error);
-    }
-
-    setIsLoading(false);
-  };
-
-  const handleEdit = (video: any) => {
-    setEditingId(video.id);
-    setTitle(video.title);
-    setLink(video.link);
-    setAuthorId(video.authorId || "");
-    setCategory(video.category || ""); // Загружаем категорию при редактировании
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  };
-
-  const handleDelete = async (id: string) => {
-    setDeletingId(id);
-    await deleteVideo(id);
-    setDeletingId(null);
-    if (editingId === id) resetForm();
-  };
-
-  const resetForm = () => {
-    setEditingId(null);
-    setTitle("");
-    setLink("");
-    setAuthorId("");
-    setCategory("");
+  const open = (
+    row: VideoRow | null,
+    profileId = row?.authorProfileId || author,
+  ) => {
+    clear();
+    setEditing({ row, profileId });
+    window.scrollTo({ top: 0, behavior: "instant" });
   };
 
   return (
-    <div className="max-w-5xl mx-auto w-full pb-12">
-      <div className="mb-10">
-        <h1 className="text-4xl font-black text-neutral-900 dark:text-white tracking-tighter">
-          Управление{" "}
-          <span className="text-transparent bg-clip-text bg-gradient-to-r from-red-500 to-orange-500">
-            Видеоуроками
-          </span>
-        </h1>
-        <p className="text-neutral-500 dark:text-neutral-400 font-medium mt-2">
-          Добавляйте новые видео с YouTube. Указывайте лектора и категорию для
-          удобного поиска.
-        </p>
-      </div>
-
-      <motion.form
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        onSubmit={handleSubmit}
-        className={`rounded-[32px] p-8 border shadow-sm mb-10 flex flex-col gap-6 transition-colors duration-300 ${
-          editingId
-            ? "bg-amber-50/50 dark:bg-amber-950/20 border-amber-500/30"
-            : "bg-white dark:bg-neutral-900 border-neutral-200/50 dark:border-neutral-800/50"
-        }`}
-      >
-        <div className="flex items-center justify-between mb-2">
-          <h2
-            className={`font-black text-lg ${editingId ? "text-amber-600 dark:text-amber-500" : "text-neutral-900 dark:text-white"}`}
-          >
-            {editingId ? "Редактирование видео" : "Добавить новое видео"}
-          </h2>
-          {editingId && (
-            <button
-              type="button"
-              onClick={resetForm}
-              className="text-xs font-bold uppercase tracking-widest text-neutral-400 hover:text-neutral-900 dark:hover:text-white flex items-center gap-1 transition-colors"
-            >
-              <X size={14} /> Отменить
-            </button>
-          )}
-        </div>
-
-        {/* Изменили на 2 колонки (grid-cols-2) */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="w-full relative">
-            <label className="block text-[10px] uppercase tracking-widest font-black text-neutral-500 mb-2 pl-2">
-              Название урока
-            </label>
-            <input
-              type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="Например: Секреты Торы..."
-              className="w-full bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-2xl p-4 font-medium text-sm focus:ring-2 focus:ring-red-500/50 outline-none transition-all"
-              required
+    <section className={root} lang={lang} dir={lang === "he" ? "rtl" : "ltr"}>
+      {editing ? (
+        <LessonEditor
+          key={editing.row?.id ?? "new"}
+          row={editing.row}
+          selected={editing.profileId}
+          authors={authors}
+          videos={initialVideos}
+          lang={lang}
+          action={action}
+          edit={open}
+          close={(savedId, lecturer) => {
+            if (savedId === undefined) clear();
+            else {
+              setRecent(savedId);
+              setQuery("");
+            }
+            setEditing(null);
+            const next = author && lecturer ? lecturer : author;
+            setAuthor(next);
+            const params = new URLSearchParams({ lang });
+            const slug = byId.get(next)?.slug;
+            if (slug) params.set("author", slug);
+            // The unfiltered select uses "", while the server sends undefined.
+            // A redundant replace competes with the save refresh and resets feedback.
+            if (startEditor || next !== (selected ?? ""))
+              router.replace("/dashboard/videos?" + params, { scroll: false });
+            window.scrollTo({ top: 0, behavior: "instant" });
+          }}
+        />
+      ) : (
+        <>
+          <header className="flex flex-wrap gap-3 justify-between items-center">
+            <h1 className="font-black tracking-tight text-3xl">
+              {t("Уроки", "Lessons", "שיעורים")}{" "}
+              <span className={muted}>· {list.length}</span>
+            </h1>
+            <div className="flex flex-wrap gap-2">
+              <button
+                className={secondary}
+                disabled={refreshing}
+                onClick={() => refresh(() => router.refresh())}
+              >
+                <RefreshCw
+                  className={refreshing ? "motion-safe:animate-spin" : ""}
+                  size={15}
+                />{" "}
+                {t("Обновить статусы", "Refresh status", "רענון מצב")}
+              </button>
+              <button className={primary} onClick={() => open(null)}>
+                <Plus size={18} />
+                {t("Добавить урок", "Add lesson", "הוספת שיעור")}
+              </button>
+            </div>
+          </header>
+          {status}
+          <div className="flex flex-col sm:flex-row gap-3">
+            <LibrarySearch
+              title={t(
+                "Поиск урока или автора",
+                "Find lessons or authors",
+                "חיפוש שיעור או מחבר",
+              )}
+              value={query}
+              onChange={setQuery}
             />
+            <select
+              className={box + " sm:w-64"}
+              aria-label={t(
+                "Фильтр по автору",
+                "Filter by author",
+                "סינון לפי מחבר",
+              )}
+              value={author}
+              onChange={(e) => setAuthor(e.target.value)}
+            >
+              <option value="">
+                {t("Все авторы", "All authors", "כל המחברים")}
+              </option>
+              {authors.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
           </div>
-
-          <div className="w-full relative">
-            <label className="block text-[10px] uppercase tracking-widest font-black text-neutral-500 mb-2 pl-2">
-              Ссылка на YouTube
-            </label>
-            <div className="relative">
-              <LinkIcon
-                size={16}
-                className="absolute left-4 top-1/2 -translate-y-1/2 text-neutral-400"
-              />
-              <input
-                type="url"
-                value={link}
-                onChange={(e) => setLink(e.target.value)}
-                placeholder="https://youtube.com/..."
-                className="w-full bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-2xl p-4 pl-12 font-medium text-sm focus:ring-2 focus:ring-red-500/50 outline-none transition-all"
-                required
-              />
+          {!list.length && (
+            <div className={panel + " p-8 text-center space-y-3"}>
+              <p className={muted}>
+                {t("Уроков пока нет", "No lessons", "אין שיעורים")}
+              </p>
+              {(query || author) && (
+                <button
+                  className={secondary}
+                  onClick={() => {
+                    setAuthor("");
+                    setQuery("");
+                  }}
+                >
+                  {t("Сбросить фильтры", "Clear filters", "איפוס מסננים")}
+                </button>
+              )}
             </div>
-          </div>
-
-          <div className="w-full relative">
-            <label className="block text-[10px] uppercase tracking-widest font-black text-neutral-500 mb-2 pl-2">
-              Лектор (Раввин)
-            </label>
-            <div className="relative">
-              <UserRound
-                size={16}
-                className="absolute left-4 top-1/2 -translate-y-1/2 text-neutral-400 pointer-events-none"
-              />
-              <select
-                value={authorId}
-                onChange={(e) => setAuthorId(e.target.value)}
-                className="w-full bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-2xl p-4 pl-12 font-medium text-sm focus:ring-2 focus:ring-red-500/50 outline-none transition-all appearance-none cursor-pointer"
-              >
-                <option value="">Без лектора (Общее видео)</option>
-                {authors.map((author) => (
-                  <option key={author.id} value={author.id}>
-                    {author.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {/* НОВОЕ ПОЛЕ: КАТЕГОРИЯ */}
-          <div className="w-full relative">
-            <label className="block text-[10px] uppercase tracking-widest font-black text-neutral-500 mb-2 pl-2">
-              Категория (Тема)
-            </label>
-            <div className="relative">
-              <Tag
-                size={16}
-                className="absolute left-4 top-1/2 -translate-y-1/2 text-neutral-400 pointer-events-none"
-              />
-              <input
-                type="text"
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                placeholder="Например: Недельная глава, Хасидут..."
-                className="w-full bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-2xl p-4 pl-12 font-medium text-sm focus:ring-2 focus:ring-red-500/50 outline-none transition-all"
-              />
-            </div>
-          </div>
-        </div>
-
-        <button
-          type="submit"
-          disabled={isLoading}
-          className={`h-[54px] w-full md:w-auto md:px-12 disabled:bg-neutral-300 dark:disabled:bg-neutral-800 text-white rounded-2xl font-black text-xs uppercase tracking-widest flex items-center justify-center gap-2 transition-all active:scale-95 self-end ${editingId ? "bg-amber-500 hover:bg-amber-600" : "bg-red-500 hover:bg-red-600"}`}
-        >
-          {isLoading ? (
-            <Loader2 size={16} className="animate-spin" />
-          ) : editingId ? (
-            <Save size={16} />
-          ) : (
-            <Plus size={16} />
           )}
-          {editingId ? "Обновить видео" : "Сохранить видео"}
-        </button>
-      </motion.form>
-
-      {/* СПИСОК ВИДЕО */}
-      <div className="space-y-4">
-        <h3 className="text-lg font-black tracking-tight mb-4">
-          Добавленные видео ({initialVideos.length})
-        </h3>
-        <AnimatePresence>
-          {initialVideos.length === 0 ? (
-            <motion.div className="text-center py-12 text-neutral-500 bg-neutral-50 dark:bg-neutral-900/50 rounded-3xl border border-neutral-200 dark:border-neutral-800 border-dashed">
-              Видео пока нет. Добавьте первое видео выше.
-            </motion.div>
-          ) : (
-            initialVideos.map((video) => (
-              <motion.div
+          <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
+            {list.map((video) => (
+              <LessonCard
                 key={video.id}
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, x: -20 }}
-                className={`p-4 pl-6 rounded-2xl border flex flex-col md:flex-row md:items-center justify-between gap-4 group transition-all shadow-sm ${editingId === video.id ? "bg-amber-50/30 dark:bg-amber-900/10 border-amber-500 shadow-md" : "bg-white dark:bg-neutral-900 border-neutral-200/50 dark:border-neutral-800 hover:border-red-500/30"}`}
-              >
-                <div className="flex items-center gap-4 truncate">
-                  <div
-                    className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${editingId === video.id ? "bg-amber-500/20 text-amber-500" : "bg-red-500/10 text-red-500"}`}
-                  >
-                    <Youtube size={20} />
-                  </div>
-                  <div className="truncate flex flex-col items-start">
-                    {/* Вывод категории в админке, если есть */}
-                    {video.category && (
-                      <span className="text-[9px] font-black uppercase tracking-widest text-neutral-400 mb-0.5">
-                        {video.category}
-                      </span>
-                    )}
-                    <h4 className="font-bold text-sm text-neutral-900 dark:text-white truncate">
-                      {video.title}
-                    </h4>
-                    {video.speaker ? (
-                      <div className="flex items-center gap-2 mt-1">
-                        <UserRound size={12} className="text-amber-500" />
-                        <span className="text-[10px] font-black uppercase tracking-widest text-amber-500">
-                          {video.speaker}
-                        </span>
-                      </div>
-                    ) : (
-                      <a
-                        href={video.link}
-                        target="_blank"
-                        className="text-xs text-neutral-400 hover:text-red-500 truncate transition-colors block mt-1"
-                      >
-                        {video.link}
-                      </a>
-                    )}
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 self-end md:self-auto">
-                  <button
-                    onClick={() => handleEdit(video)}
-                    className="w-10 h-10 rounded-xl bg-neutral-100 dark:bg-neutral-800 text-neutral-400 hover:bg-amber-500 hover:text-white flex items-center justify-center transition-all shrink-0"
-                    title="Редактировать"
-                  >
-                    <Pencil size={16} />
-                  </button>
-                  <button
-                    onClick={() => handleDelete(video.id)}
-                    disabled={deletingId === video.id}
-                    className="w-10 h-10 rounded-xl bg-neutral-100 dark:bg-neutral-800 text-neutral-400 hover:bg-red-500 hover:text-white flex items-center justify-center transition-all shrink-0"
-                    title="Удалить"
-                  >
-                    {deletingId === video.id ? (
-                      <Loader2 size={16} className="animate-spin" />
-                    ) : (
-                      <Trash2 size={16} />
-                    )}
-                  </button>
-                </div>
-              </motion.div>
-            ))
-          )}
-        </AnimatePresence>
-      </div>
-    </div>
+                video={video}
+                author={byId.get(video.authorProfileId || "")}
+                lang={lang}
+                edit={() => open(video)}
+              />
+            ))}
+          </div>
+        </>
+      )}
+    </section>
   );
 }

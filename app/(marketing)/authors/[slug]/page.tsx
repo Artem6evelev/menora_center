@@ -1,75 +1,74 @@
+import { cache } from "react";
+import type { Metadata } from "next";
+import { ArrowLeft } from "lucide-react";
+import Link from "next/link";
+import { notFound, redirect } from "next/navigation";
+import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { authorProfiles, news, videos } from "@/lib/db/schema";
-import { eq, and } from "drizzle-orm";
-import { notFound } from "next/navigation";
+import { news } from "@/lib/db/schema";
+import { locale, translate } from "@/lib/locale";
+import { publicAuthors, publicVideos } from "@/lib/public-authors";
+import { readPublic } from "@/lib/public-content";
+import { pageUrl, profilePath, param, type Query } from "@/components/lessons/catalogue";
+import { Library, Unavailable } from "@/components/lessons/library";
 import AuthorSidebar from "@/components/authors/AuthorSidebar";
 import ContentTabs from "@/components/authors/ContentTabs";
+import s from "@/components/lessons/library.module.css";
 
-export default async function AuthorPage({
-  params,
-}: {
-  params: Promise<{ slug: string }>;
-}) {
+export const dynamic = "force-dynamic";
+type Props = { params: Promise<{ slug: string }>; searchParams: Promise<Query> };
+
+const readProfile = cache(async (slug: string) => {
+  const rows = await readPublic("author", () => publicAuthors(slug));
+  if (rows && !rows.length) notFound();
+  return rows?.[0];
+});
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const profile = await readProfile((await params).slug);
+  if (!profile) return { title: "Профиль недоступен", robots: { index: false } };
+  const title = profile.displayName;
+  const url = profilePath(profile.slug);
+  const description = profile.shortBio?.slice(0, 180) || title;
+  const images = profile.photoUrl ? [{ url: profile.photoUrl, alt: title }] : [];
+  return {
+    title, description, alternates: { canonical: url },
+    openGraph: { type: "profile", title, description, siteName: "Menorah Center", url, images },
+    twitter: { card: "summary", title, description, images },
+  };
+}
+
+export default async function AuthorPage({ params, searchParams }: Props) {
+  const query = await searchParams;
+  const lang = locale(param(query.lang));
+  const t = translate(lang);
   const { slug } = await params;
-
-  // 🔥 1. Обязательно декодируем ссылку, чтобы русские символы читались базой данных
-  const decodedSlug = decodeURIComponent(slug);
-
-  const authorProfile = await db.query.authorProfiles.findFirst({
-    where: eq(authorProfiles.slug, decodedSlug),
-    with: { user: { columns: { id: true, firstName: true, lastName: true, imageUrl: true } } },
-  });
-
-  // Если профиля нет или он отключен - показываем 404
-  if (!authorProfile || !authorProfile.isActive) {
-    notFound();
+  const author = await readProfile(slug);
+  if (!author) return <Library lang={lang}><Unavailable lang={lang} /></Library>;
+  if (author.slug !== slug) {
+    redirect(pageUrl(profilePath(author.slug), lang, {
+      tab: param(query.tab), page: param(query.page),
+    }));
   }
 
-  // 🔥 2. Выводим ТОЛЬКО опубликованные материалы (status === "published")
-  const authorArticles = await db.query.news.findMany({
-    where: and(
-      eq(news.authorId, authorProfile.userId),
-      eq(news.status, "published"),
-    ),
-  });
-
-  const authorVideos = await db.query.videos.findMany({
-    where: and(
-      eq(videos.authorId, authorProfile.userId),
-      eq(videos.status, "published"),
-    ),
-  });
+  const { userId, ...profile } = author;
+  const [articles, videos] = await Promise.all([
+    userId ? readPublic("author-articles", () => db.query.news.findMany({
+      columns: { id: true, slug: true, title: true, imageUrl: true },
+      where: and(eq(news.authorId, userId), eq(news.status, "published"), eq(news.isPublished, true)),
+      orderBy: [desc(news.createdAt)],
+    })) : [],
+    readPublic("author-videos", async () =>
+      (await publicVideos()).filter((lesson) => lesson.authorSlug === slug)),
+  ]);
 
   return (
-    <main className="min-h-screen bg-white dark:bg-neutral-950 pt-32 pb-24 relative overflow-hidden">
-      {/* Фоновая сетка Aceternity */}
-      <div className="absolute inset-0 h-full w-full bg-[linear-gradient(to_right,#80808012_1px,transparent_1px),linear-gradient(to_bottom,#80808012_1px,transparent_1px)] bg-[size:40px_40px] [mask-image:radial-gradient(ellipse_50%_50%_at_50%_0%,#000_70%,transparent_100%)] pointer-events-none" />
-
-      <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 flex flex-col lg:flex-row gap-10">
-        {/* ЛЕВЫЙ САЙДБАР (Информация об авторе) */}
-        <aside className="w-full lg:w-1/3 xl:w-[320px] shrink-0">
-          <AuthorSidebar profile={authorProfile} user={authorProfile.user} />
-        </aside>
-
-        {/* ПРАВАЯ ЧАСТЬ (Контент) */}
-        <div className="w-full lg:flex-1">
-          <div className="mb-8">
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-neutral-100 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-400 text-[10px] font-black uppercase tracking-widest mb-4">
-              <span>Авторские материалы</span>
-            </div>
-            <h1 className="text-4xl md:text-5xl lg:text-6xl font-black text-neutral-900 dark:text-white tracking-tighter leading-tight">
-              Материалы от{" "}
-              <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#FFB800] to-orange-500">
-                {authorProfile.user?.firstName || "Спикера"}{" "}
-                {authorProfile.user?.lastName || ""}
-              </span>
-            </h1>
-          </div>
-
-          {/* ТАБЫ (Статьи / Видео) */}
-          <ContentTabs articles={authorArticles} videos={authorVideos} />
-        </div>
-      </div>
-    </main>
+    <Library lang={lang}>
+      <Link href={pageUrl("/lessons", lang)} className={s.back}>
+        <ArrowLeft size={17} aria-hidden />{t("Все уроки", "All lessons", "כל השיעורים")}
+      </Link>
+      <AuthorSidebar profile={profile} lang={lang} />
+      <ContentTabs lang={lang} slug={slug} articles={articles} videos={videos} query={query} />
+    </Library>
   );
 }

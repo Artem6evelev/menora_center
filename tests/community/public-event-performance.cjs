@@ -1,6 +1,6 @@
 /* Warm local browser request counts, never physical Telegram speed claims. */
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-const{chromium}=require('/tmp/menora-browser-runtime/node_modules/playwright');
+const{chromium}=require('playwright');
 const{installSdk,signedInitData}=require('./miniapp-ui-sdk.cjs');
 const base=process.env.PUBLIC_EVENT_BROWSER_BASE||'http://127.0.0.1:3378',out=process.env.COMMUNITY_TEST_OUTPUT||'/tmp/menora-public-event-evidence/performance',checks=[],measurements=[];let browser,id;
 async function test(name,fn){await fn();checks.push({name,status:'PASS'});console.log('PASS '+name);}

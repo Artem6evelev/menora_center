@@ -7,7 +7,7 @@ module.exports = async ({ test, source, db, pg, login, get, post, setActor, call
   const reminders = source('actions/event-payment-reminder.ts');
   const presentation = source('lib/community/payment-intent.ts');
   const owner = await login(899101);
-  await pg.query("update users set gender='female',affiliation='maternal',is_profile_complete=true,filter_version=2,filter_completed_at=now(),first_name='Intent user',phone='+972 50 123 4567' where id=$1", [owner.id]);
+  await pg.query("update users set gender='female',affiliation='maternal',is_profile_complete=true,filter_version=2,filter_completed_at=now(),first_name='Intent user',last_name='Test',date_of_birth='1990-01-01',city='City',marital_status='single',agreed_to_privacy=true,phone='+972 50 123 4567' where id=$1", [owner.id]);
   const admin = 'intent-staff';
   await pg.query("insert into users(id,role,first_name,gender,affiliation,is_profile_complete,filter_version,filter_completed_at)values($1,'admin','Intent staff','female','maternal',true,2,now())",[admin]);
   let sequence = 0;
@@ -64,7 +64,11 @@ module.exports = async ({ test, source, db, pg, login, get, post, setActor, call
     setActor(null); assert.equal((await webOpen.openCurrentUserEventPayment(first.registrationId)).success,false);
   });
   await test('intent other canonical accounts cannot retrieve or change owner payment state',async()=>{
-    const before=await snapshot(first.registrationId),other=await login(899102); await post(open,{registrationId:first.registrationId},404);
+    const before=await snapshot(first.registrationId),other=await login(899102); await post(open,{registrationId:first.registrationId},403);
+    await pg.query("update users set affiliation='none',filter_version=2,filter_completed_at=now() where id=$1",[other.id]);
+    await post(open,{registrationId:first.registrationId},403);
+  await pg.query("update users set gender='female',affiliation='maternal',is_profile_complete=true,filter_version=2,filter_completed_at=now(),first_name='Intent user',last_name='Test',date_of_birth='1990-01-01',city='City',marital_status='single',agreed_to_privacy=true,phone='+972 50 123 4567' where id=$1", [other.id]);
+    await post(open,{registrationId:first.registrationId},404);
     setActor(other.id); assert.equal((await webOpen.openCurrentUserEventPayment(first.registrationId)).success,false);
     assert.deepEqual(await snapshot(first.registrationId),before); setActor(null); await login(899101);
   });

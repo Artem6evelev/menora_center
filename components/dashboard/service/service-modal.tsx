@@ -1,5 +1,6 @@
 "use client";
 
+import NextImage from "next/image";
 import { useState, useEffect } from "react";
 import { X, Upload, Loader2, Plus, Trash2 } from "lucide-react";
 import {
@@ -195,7 +196,7 @@ export default function ServiceModal({ isOpen, onClose, editData }: any) {
               </label>
               <label className="flex flex-col items-center justify-center w-full h-40 border-2 border-gray-300 border-dashed rounded-xl cursor-pointer bg-gray-50 hover:bg-gray-100 overflow-hidden relative">
                 {imagePreview ? (
-                  <img
+                  <NextImage unoptimized width={960} height={540}
                     src={imagePreview}
                     alt="Preview"
                     className="w-full h-full object-cover"
@@ -214,7 +215,7 @@ export default function ServiceModal({ isOpen, onClose, editData }: any) {
                 <input
                   type="file"
                   className="hidden"
-                  accept="image/*"
+                  accept="image/jpeg,image/png,image/webp"
                   onChange={handleImageChange}
                 />
               </label>

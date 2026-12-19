@@ -16,13 +16,13 @@ export async function campaignLaunchEvent(tx: MiniAppTransaction, hint: string |
   return event ?? null;
 }
 
-export async function miniAppLaunch(tx: MiniAppTransaction, user: MiniAppUser, hints: { event: string | null; campaign: string | null }) {
+export async function miniAppLaunch(tx: MiniAppTransaction, user: MiniAppUser | null, hints: { event: string | null; campaign: string | null }) {
   let event = null;
   if (hints.event && /^[A-Za-z0-9_-]{1,150}$/.test(hints.event)) {
     const [row] = await tx.select().from(events).where(and(eq(events.id, hints.event), publicEventCondition()));
     event = row ?? null;
   } else {
-    const [contact] = await tx.select().from(telegramContacts).where(and(eq(telegramContacts.userId, user.id), eq(telegramContacts.isPrimary, true)));
+    const [contact] = !user ? [] : await tx.select().from(telegramContacts).where(and(eq(telegramContacts.userId, user.id), eq(telegramContacts.isPrimary, true)));
     event = await campaignLaunchEvent(tx, hints.campaign ?? contact?.lastStartParam ?? null);
   }
   // Public event details only, including the complete description. Families,

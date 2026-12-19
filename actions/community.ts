@@ -9,19 +9,24 @@ import { db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { openProfileEvent } from "@/lib/events/open-profile";
 import { interestVisitor } from "@/lib/events/http";
 import { linkVisitorInterests } from "@/lib/events/interests";
-import { writeCommunityProfile } from "@/lib/community/profile-write";
+import { recordRegistrationStop, writeCommunityProfile } from "@/lib/community/profile-write";
 import { hasFilterProfile } from "@/lib/community/policy";
 
-export async function saveCommunityProfile(targetId: string, raw: unknown) {
-  return saveProfile(targetId, raw, false);
-}
 export async function saveResourceChoice(targetId: string, raw: unknown) {
-  return saveProfile(targetId, raw, true);
+  try {
+    const {userId} = await auth();
+    if (!userId || targetId !== userId) throw new CommunityError("Войдите в свой аккаунт");
+    const owner = await db.transaction(tx => recordRegistrationStop(tx, userId, raw));
+    revalidatePath("/dashboard", "layout");
+    return { stopped: true as const, revision: owner.filterRevision };
+  } catch (error) {
+    return { stopped: false as const, message: communityErrorMessage(error, "Не удалось сохранить ответ. Обновите страницу.") };
+  }
 }
-async function saveProfile(targetId: string, raw: unknown, resourceOnly: boolean) {
+
+export async function saveCommunityProfile(targetId: string, raw: unknown) {
   try {
     const { userId } = await auth();
     if (!userId || targetId !== userId) return { success: false as const, message: "Войдите в свой аккаунт" };
@@ -29,9 +34,7 @@ async function saveProfile(targetId: string, raw: unknown, resourceOnly: boolean
     if (!identity || identity.id !== userId) throw new CommunityError("Повторите вход в аккаунт");
     const visitor = await interestVisitor();
     const result = await db.transaction(async tx => {
-      const target = raw && typeof raw === "object" && "returnTo" in raw ? raw.returnTo : undefined;
-      const openEventId = resourceOnly ? undefined : await openProfileEvent(raw, target, tx);
-      const saved = await writeCommunityProfile(tx, identity, raw, resourceOnly, undefined, openEventId);
+      const saved = await writeCommunityProfile(tx, identity, raw);
       if (visitor.hash) { const [canonical] = await tx.select().from(users).where(eq(users.id, userId)); await linkVisitorInterests(tx, visitor.hash, canonical); }
       return saved;
     });

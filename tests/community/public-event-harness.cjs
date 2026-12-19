@@ -21,7 +21,7 @@ async function createHarness(){
    if(id==='@/lib/community/welcome')return{sendCommunityWelcome:async()=>effects.push('welcome-adapter')};
    if(id==='next/server')return{...require(id),after:()=>{}};
    if(id.startsWith('@/')||id.startsWith('.')){const target=id.startsWith('@/')?id.slice(2):path.relative(root,path.resolve(path.dirname(absolute),id));for(const f of [target,target+'.ts',target+'.tsx',target+'/index.ts'])if(fs.existsSync(path.join(root,f))&&fs.statSync(path.join(root,f)).isFile())return source(f);throw new Error('Missing local module '+target);}
-   if(['zod','drizzle-orm','drizzle-orm/pg-core','node:crypto','react/jsx-runtime'].includes(id))return require(id);
+   if(['zod','drizzle-orm','drizzle-orm/pg-core','node:crypto','react','react/jsx-runtime'].includes(id))return require(id);
    throw new Error('External import blocked: '+id);
   }
   vm.runInNewContext(code,{module:mod,exports:mod.exports,require:localRequire,process:{env},console:{log(){},error(){}},Date,Buffer,URL,URLSearchParams,Request,Response,TextDecoder,crypto:crypto.webcrypto,fetch:()=>{throw new Error('External delivery blocked');}},{filename:file});return mod.exports;

@@ -1,5 +1,6 @@
 "use client";
 
+import NextImage from "next/image";
 import { useState, useEffect } from "react";
 import { useNewsComments } from "@/store/useNewsComments";
 import { addNewsComment, deleteNewsComment } from "@/actions/news";
@@ -128,7 +129,7 @@ export default function CommentsSection({
             <div key={comment.id} className="flex gap-4 group">
               {/* Аватарка */}
               {comment.user?.imageUrl ? (
-                <img
+                <NextImage unoptimized width={64} height={64}
                   src={comment.user.imageUrl}
                   alt="Avatar"
                   className="w-12 h-12 rounded-full object-cover shrink-0"

@@ -117,12 +117,12 @@ export default function TelegramAudience({
   return (
     <fieldset
       disabled={busy || sending}
-      className="min-w-0 space-y-6 text-slate-900"
+      className="min-w-0 space-y-6 text-slate-900 [&_section]:[color-scheme:light] [&_input]:!bg-white [&_[data-city-options]]:!bg-white [&_[data-city-options]]:!text-slate-900 [&_select]:bg-white [&_textarea]:bg-white [&_input]:text-slate-900 [&_select]:text-slate-900 [&_textarea]:text-slate-900"
       data-telegram-audience
     >
       <header>
-        <h1 className="text-3xl font-bold">Telegram · Рассылки</h1>
-        <p className="text-slate-600">
+        <h1 className="text-3xl font-bold dark:text-white">Telegram · Рассылки</h1>
+        <p className="text-slate-600 dark:text-slate-300">
           Рассылка всем выбранным участникам с доступным Telegram-чатом. Прежний
           статус подписки не ограничивает отправку.
         </p>
@@ -412,7 +412,12 @@ export default function TelegramAudience({
                 : ""}
               {row.skipped > 0 ? ` · пропущено: ${row.skipped}` : ""}
             </p>
-            {row.status === "queued" && (row.queued > 0 || row.sending > 0) && (
+            {row.isVideo && row.status === "queued" && (
+              <p className="text-sm text-slate-600">
+                Уведомления об уроке в очереди. Ручная отправка недоступна.
+              </p>
+            )}
+            {!row.isVideo && row.status === "queued" && (row.queued > 0 || row.sending > 0) && (
               <button
                 type="button"
                 className="rounded-xl border px-4 py-3 font-bold"

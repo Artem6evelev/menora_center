@@ -13,14 +13,10 @@ export default function ExistingAccountEntry({
       <GoogleButton
         returnTo={returnTo}
         preserveDraft={false}
-        resumeEvent
-        label="Я уже зарегистрирован — войти в кабинет"
+        label="Уже зарегистрированы? Войти"
       />
       <p className="text-sm text-slate-600">
-        Войдите через Google. Мы используем вашу сохранённую анкету
-        {returnTo.startsWith("/events/")
-          ? " и вернёмся к записи на это мероприятие."
-          : "."}
+        Войдите через Google. Мы используем вашу сохранённую анкету.
       </p>
     </aside>
   );

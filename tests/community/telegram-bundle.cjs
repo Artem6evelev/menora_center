@@ -1,6 +1,6 @@
 /* Actual initial JS in local production browser. No Telegram device/performance claim. */
 const fs=require('fs'),path=require('path'),assert=require('node:assert/strict'),zlib=require('zlib');
-const{chromium}=require('/tmp/menora-browser-runtime/node_modules/playwright');
+const{chromium}=require('playwright');
 const base=process.env.COMMUNITY_PRODUCTION_BASE||'http://127.0.0.1:3343',out=process.env.COMMUNITY_TEST_OUTPUT||path.resolve(__dirname,'../../docs/production-candidate-telegram/evidence');
 (async()=>{const browser=await chromium.launch({headless:true});try{const context=await browser.newContext(),files=new Map(),reads=[];
  await context.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());const page=await context.newPage();

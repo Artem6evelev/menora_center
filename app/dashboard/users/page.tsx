@@ -1,3 +1,4 @@
+import { locale } from "@/lib/locale";
 import { requireDashboardFilter } from "@/lib/community/server";
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
@@ -10,7 +11,7 @@ import EventInterestsCrm from "@/components/dashboard/users/event-interests";
 import { getEventInterests } from "@/actions/event-interests";
 import CrmTableClient from "@/components/dashboard/users/crm-table.client";
 
-export default async function CrmPage({ searchParams }: { searchParams: Promise<{ interestUser?: string }> }) {
+export default async function CrmPage({ searchParams }: { searchParams: Promise<{ lang?: string; interestUser?: string }> }) {
   await requireDashboardFilter();
   const { userId } = await auth();
   if (!userId) redirect("/sign-in");
@@ -34,7 +35,7 @@ export default async function CrmPage({ searchParams }: { searchParams: Promise<
         Telegram-аудитория и рассылки
       </Link>
       <EventInterestsCrm initialData={interests} userId={interestUser} />
-      <CrmTableClient initialData={initialData} currentUserRole={dbUser.role} />
+      <CrmTableClient lang={locale(query.lang)} initialData={initialData} currentUserRole={dbUser.role} />
     </div>
   );
 }

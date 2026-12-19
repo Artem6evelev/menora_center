@@ -106,7 +106,10 @@ export default function SingleEventClient({
 }) {
   const router = useRouter();
   const { isLoaded, userId: liveUserId } = useAuth();
-  const ownSession = !!userId && isLoaded && liveUserId === userId;
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => { setHydrated(true); }, []);
+  const sessionMatches = isLoaded && (liveUserId ?? null) === userId;
+  const ownSession = !!userId && sessionMatches;
   useEffect(() => { if (isLoaded && liveUserId !== userId) { setIsRegModalOpen(false); setUserData(null); setIframeUrl(null); setIsRegistered(false); router.refresh(); } }, [isLoaded, liveUserId, userId, router]);
 
   const [isRegModalOpen, setIsRegModalOpen] = useState(false);
@@ -134,7 +137,7 @@ export default function SingleEventClient({
 
 
 
-  const eventImageUrl = eventData.imageUrl || "/default-event-poster.png";
+  const eventImageUrl = eventData.imageUrl || "/landing/landing-event.webp";
   const isClosed = eventData.isRegistrationClosed;
 
   useEffect(() => {
@@ -272,7 +275,7 @@ export default function SingleEventClient({
       };
     return {
       text: eventAccessCopy.ru.join,
-      disabled: false,
+      disabled: !hydrated || !sessionMatches || (!!userId && registrationChecked !== eventData.id),
       isSuccess: false,
       isClosed: false,
     };
@@ -609,9 +612,9 @@ export default function SingleEventClient({
         <div className="bg-white dark:bg-neutral-900 rounded-3xl p-5 sm:p-8 w-full max-w-xl max-h-[90dvh] overflow-y-auto min-w-0">
           <button aria-label="Закрыть" onClick={() => setAccessOpen(false)} className="block ms-auto p-3"><X size={22} /></button>
           <EventAccessFlow key={eventData.id} eventId={eventData.id} source="website" startImmediately onDismiss={() => setAccessOpen(false)}
-            existingAccount={!userId ? <ExistingAccountEntry returnTo={`/events/${eventData.id}`} /> : undefined} onProceed={(assessment, intake) => {
+            existingAccount={!userId ? <ExistingAccountEntry returnTo={`/events/${eventData.id}`} /> : undefined} onProceed={(assessment) => {
             setAccessOpen(false);
-            if (assessment.authenticationRequired || assessment.profileRequired) router.push(registrationUrl(`/events/${eventData.id}`) + (intake === "maternal" || intake === "giyur" ? `&affiliation=${intake}` : ""));
+            if (assessment.authenticationRequired || assessment.profileRequired) router.push(registrationUrl(`/events/${eventData.id}`));
             else setIsRegModalOpen(true);
           }} />
         </div>

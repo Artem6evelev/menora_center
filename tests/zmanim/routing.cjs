@@ -18,6 +18,8 @@ function source(file, overrides = {}) {
   vm.runInNewContext("(function(require,module,exports){" + code + "})", {
     console,
     process,
+    Headers,
+    URL,
   })(
     (name) =>
       Object.hasOwn(overrides, name) ? overrides[name] : require(name),

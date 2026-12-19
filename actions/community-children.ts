@@ -5,6 +5,7 @@ import { users } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { requireCommunityUser, requireChildPermission } from "@/lib/community/server";
+import { canEnterDashboard } from "@/lib/community/questionnaire";
 import { prepareChildren } from "@/lib/community/children";
 import { preserveChildHistory } from "@/lib/community/history";
 export async function saveOwnChildren(input: unknown, targetId?: string, spouseName?: string | null) {
@@ -12,6 +13,7 @@ export async function saveOwnChildren(input: unknown, targetId?: string, spouseN
     const actor = await requireCommunityUser(targetId);
     const children = await db.transaction(async tx => {
       const [profile] = await tx.select().from(users).where(eq(users.id, actor.id)).for("update");
+      if (!canEnterDashboard(profile)) throw new CommunityError("Заполните анкету общины");
       requireChildPermission(profile);
       const normalized = prepareChildren(profile.id, input, profile.childrenData);
       await preserveChildHistory(tx, profile.id, profile.childrenData);

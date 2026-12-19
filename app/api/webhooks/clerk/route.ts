@@ -33,41 +33,26 @@ export async function POST(req: Request) {
       "svix-timestamp": svix_timestamp,
       "svix-signature": svix_signature,
     }) as WebhookEvent;
-  } catch (err) {
-    console.error("🔥 Ошибка верификации вебхука:", err);
+  } catch {
+    console.error("Не удалось проверить подпись Clerk");
     return new Response("Ошибка верификации", { status: 400 });
   }
 
   const eventType = evt.type;
 
   if (eventType === "user.created" || eventType === "user.updated") {
-    const { id, email_addresses, first_name, last_name, image_url } = evt.data;
+    const { id, email_addresses, image_url } = evt.data;
     const primaryEmail = email_addresses?.find(item => item.id === evt.data.primary_email_address_id)?.email_address || email_addresses?.[0]?.email_address || "";
 
     try {
-      await db
-        .insert(users)
-        .values({
-          id: id,
-          email: primaryEmail,
-          firstName: first_name || "",
-          lastName: last_name || "",
-          imageUrl: image_url || "",
-          role: "client",
-          isProfileComplete: false,
-        })
-        .onConflictDoUpdate({
-          target: users.id,
-          set: {
-            email: primaryEmail,
-            imageUrl: image_url || "",
-            // Заметь: мы НЕ обновляем 'role' здесь, чтобы не сбросить 'superadmin' обратно на 'client'
-          },
-        });
-
-
-    } catch (error) {
-      console.error("🔥 Ошибка Drizzle при синхронизации юзера:", error);
+      // A verified sign-in is a technical identity. Only the validated
+      // questionnaire transaction provisions a new member, never a webhook.
+      await db.update(users).set({
+        ...(primaryEmail ? { email: primaryEmail } : {}),
+        imageUrl: image_url || "",
+      }).where(eq(users.id, id));
+    } catch {
+      console.error("Не удалось обновить данные входа");
       return new Response("Ошибка базы данных", { status: 500 });
     }
   }
@@ -78,8 +63,8 @@ export async function POST(req: Request) {
       try {
         await db.update(users).set({ identityDisabledAt: new Date() }).where(eq(users.id, id));
 
-      } catch (error) {
-        console.error("🔥 Ошибка при удалении:", error);
+      } catch {
+        console.error("Не удалось отключить доступ к аккаунту");
         return new Response("Ошибка базы данных", { status: 500 });
       }
     }

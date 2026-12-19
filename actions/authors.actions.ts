@@ -1,17 +1,23 @@
-// app/actions/authors.actions.ts
 "use server";
-
-import { auth } from "@clerk/nextjs/server";
 import { db } from "@/lib/db";
-// 🔥 Добавили news и videos в импорт схемы
-import { users, authorProfiles, news, videos } from "@/lib/db/schema";
-// 🔥 Добавили sql и desc для сортировки и подсчета
-import { eq, sql, desc } from "drizzle-orm";
+import {
+  users,
+  authorProfiles as profiles,
+  authorSlugAliases as aliases,
+  videos,
+} from "@/lib/db/schema";
+import { and, eq, sql, desc, isNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { requireStaff, requirePrivateScope } from "@/lib/community/server";
-import { hasFilterProfile, isStaff } from "@/lib/community/policy";
-import { updateUserRole } from "./role";
-
+import { requireCommunityUser } from "@/lib/community/server";
+import { authorInput } from "@/lib/media";
+import {
+  refreshMedia,
+  requireMediaAdmin,
+  lockAdmin,
+  lockedActor,
+} from "@/lib/media-write";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
 // Простая функция для перевода русских имен в английскую ссылку (транслитерация)
 const transliterate = (text: string) => {
   const cyrillicToLatin: Record<string, string> = {
@@ -60,125 +66,223 @@ const transliterate = (text: string) => {
     .replace(/^-|-$/g, ""); // Убираем дефисы по краям
 };
 
+type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function reserveSlug(
+  tx: Transaction,
+  name: string,
+  requested?: string,
+  current?: typeof profiles.$inferSelect,
+) {
+  // Serialize canonical and historical URL reservations, including legacy account creation.
+  await tx.execute(sql`select pg_advisory_xact_lock(63199001)`);
+  const slug =
+    requested ||
+    current?.slug ||
+    (transliterate(name).slice(0, 89).replace(/-+$/, "") || "author") +
+      "-" +
+      randomUUID().slice(0, 8);
+  if (current?.slug === slug) return slug;
+  const [alias] = await tx.select().from(aliases).where(eq(aliases.slug, slug));
+  if (alias && alias.profileId !== current?.id) throw Error("slug");
+  if (alias) await tx.delete(aliases).where(eq(aliases.slug, slug));
+  if (current)
+    await tx
+      .insert(aliases)
+      .values({ slug: current.slug, profileId: current.id });
+  return slug;
+}
+
+async function provision(tx: Transaction, target: typeof users.$inferSelect) {
+  const [existing] = await tx
+    .select({ id: profiles.id })
+    .from(profiles)
+    .where(eq(profiles.userId, target.id));
+  if (existing) return;
+  const name = [target.firstName, target.lastName].filter(Boolean).join(" ");
+  const slug = await reserveSlug(tx, name);
+  await tx.insert(profiles).values({ userId: target.id, slug });
+}
+
+// Existing explicit role command. Merely linking an account in saveAuthor never grants a role.
 export async function makeUserAuthor(targetUserId: string) {
-  await requireStaff();
-  const { userId } = await auth();
-  if (!userId) throw new Error("Не авторизован");
-
-  // 1. Проверяем, что тот, кто нажимает кнопку — суперадмин
-  const [currentUser] = await db
-    .select()
-    .from(users)
-    .where(eq(users.id, userId));
-  if (currentUser?.role !== "superadmin") {
-    throw new Error("Нет прав для выполнения этого действия");
-  }
-
-  // 2. Находим юзера, которого хотим сделать автором
-  const [targetUser] = await db
-    .select()
-    .from(users)
-    .where(eq(users.id, targetUserId));
-  if (!targetUser) throw new Error("Пользователь не найден");
-
-  const changed = await updateUserRole(targetUserId, "author");
-  if (changed.error) throw new Error(changed.error);
-
-  // 4. Проверяем, нет ли у него уже профиля (на случай если роль туда-сюда меняли)
-  const [existingProfile] = await db
-    .select()
-    .from(authorProfiles)
-    .where(eq(authorProfiles.userId, targetUserId));
-
-  // 5. Если профиля нет — создаем
-  if (!existingProfile) {
-    const rawName =
-      `${targetUser.firstName || "author"} ${targetUser.lastName || ""}`.trim();
-    // Генерируем slug (например: pinhas-vishedski)
-    let baseSlug = transliterate(rawName) || `author-${Date.now()}`;
-
-    // Добавляем случайные цифры в конец, чтобы избежать дублей (если два Ивана Иванова)
-    const randomSuffix = Math.floor(1000 + Math.random() * 9000);
-    const finalSlug = `${baseSlug}-${randomSuffix}`;
-
-    await db.insert(authorProfiles).values({
-      userId: targetUserId,
-      slug: finalSlug,
-    });
-  }
-
-  // Обновляем кэш админки
+  const actor = await requireMediaAdmin();
+  await db.transaction(async (tx) => {
+    await lockAdmin(tx, actor.id);
+    const [target] = await tx
+      .select()
+      .from(users)
+      .where(eq(users.id, targetUserId))
+      .for("update");
+    if (
+      !target ||
+      target.identityDisabledAt ||
+      !["client", "author"].includes(target.role)
+    )
+      throw Error("Нельзя изменить роль этого пользователя");
+    await tx
+      .update(users)
+      .set({ role: "author" })
+      .where(eq(users.id, target.id));
+    await provision(tx, target);
+  });
+  refreshMedia();
   revalidatePath("/dashboard/users");
   return { success: true };
 }
 
 export async function createProfile(userId: string) {
-  const actor = await requirePrivateScope(userId);
-  if (!isStaff(actor) && actor.role !== "author") throw new Error("Нет прав на профиль спикера");
-  const [user] = await db.select().from(users).where(eq(users.id, userId));
-  if (!user) return;
-  const slug = `${user.firstName?.toLowerCase() || "author"}-${Date.now()}`;
-  await db.insert(authorProfiles).values({ userId, slug });
+  const actor = await requireCommunityUser(userId);
+  if (actor.role !== "author") throw Error("Нет доступа");
+  await db.transaction(async (tx) => {
+    const [target] = await tx
+      .select()
+      .from(users)
+      .where(eq(users.id, actor.id))
+      .for("update");
+    if (target?.role !== "author" || target.identityDisabledAt)
+      throw Error("Нет доступа");
+    await provision(tx, target);
+  });
 }
 
-// ==========================================
-// 🔥 НОВЫЕ ФУНКЦИИ ДЛЯ СТРАНИЦЫ АДМИНА
-// ==========================================
-
 export async function getAdminAuthorsList() {
-  await requireStaff();
+  await requireMediaAdmin();
+  return db
+    .select({
+      profile: profiles,
+      available: sql<boolean>`(author_profiles.user_id is null or (users.id is not null and users.identity_disabled_at is null))`,
+      first: users.firstName,
+      last: users.lastName,
+      image: users.imageUrl,
+      videosCount: sql<number>`(select count(*)::int from videos v where v.author_profile_id=author_profiles.id)`,
+      articlesCount: sql<number>`(select count(*)::int from news n where n.author_id=author_profiles.user_id)`,
+    })
+    .from(profiles)
+    .leftJoin(users, eq(users.id, profiles.userId))
+    .orderBy(desc(profiles.createdAt));
+}
+
+export async function authorCandidates() {
+  await requireMediaAdmin();
+  return db
+    .select({ id: users.id, first: users.firstName, last: users.lastName })
+    .from(users)
+    .where(isNull(users.identityDisabledAt))
+    .orderBy(users.firstName);
+}
+
+export async function saveAuthor(raw: unknown) {
+  const actor = await requireMediaAdmin();
+  const parsed = authorInput.safeParse(raw);
+  if (!parsed.success)
+    return {
+      success: false as const,
+      error: "Проверьте имя, адрес страницы и ссылки HTTPS.",
+    };
+  const { id, userId, slug: requested, ...fields } = parsed.data;
   try {
-    const profiles = await db.query.authorProfiles.findMany({
-      with: { user: true },
-      orderBy: [desc(authorProfiles.createdAt)],
+    const saved = await db.transaction(async (tx) => {
+      await lockAdmin(tx, actor.id);
+      const [existing] = id
+        ? await tx
+            .select()
+            .from(profiles)
+            .where(eq(profiles.id, id))
+            .for("update")
+        : [];
+      if (id && !existing) throw Error("missing");
+      if (
+        existing?.userId &&
+        userId !== undefined &&
+        userId !== existing.userId
+      )
+        throw Error("owner");
+      const owner = existing?.userId ?? userId ?? null;
+      if (owner) {
+        const [target] = await tx
+          .select()
+          .from(users)
+          .where(eq(users.id, owner))
+          .for("share");
+        if (
+          !target ||
+          (target.identityDisabledAt && (!existing?.userId || fields.isActive))
+        )
+          throw Error("owner");
+      }
+      const slug = await reserveSlug(
+        tx,
+        fields.displayName,
+        requested,
+        existing,
+      );
+      const values = { ...fields, userId: owner, slug };
+      const returning = { id: profiles.id, slug: profiles.slug };
+      const [row] = id
+        ? await tx
+            .update(profiles)
+            .set({ ...values, updatedAt: new Date() })
+            .where(eq(profiles.id, id))
+            .returning(returning)
+        : await tx.insert(profiles).values(values).returning(returning);
+      if (existing && !existing.userId && owner) {
+        await tx
+          .update(videos)
+          .set({ authorId: owner })
+          .where(
+            and(
+              eq(videos.authorProfileId, existing.id),
+              isNull(videos.authorId),
+            ),
+          );
+      }
+      return row;
     });
-
-    // Считаем количество статей и видео для каждого автора
-    const result = await Promise.all(
-      profiles.map(async (profile) => {
-        const articles = await db
-          .select({ count: sql<number>`count(*)` })
-          .from(news)
-          .where(eq(news.authorId, profile.userId));
-
-        const videoList = await db
-          .select({ count: sql<number>`count(*)` })
-          .from(videos)
-          .where(eq(videos.authorId, profile.userId));
-
-        return {
-          ...profile,
-          articlesCount: Number(articles[0]?.count || 0),
-          videosCount: Number(videoList[0]?.count || 0),
-        };
-      }),
-    );
-
-    return result;
-  } catch (error) {
-    console.error("Ошибка при загрузке списка авторов:", error);
-    return [];
+    refreshMedia();
+    return { success: true as const, ...saved };
+  } catch (e) {
+    const cause = e instanceof Error ? (e.cause as { code?: string }) : null;
+    const duplicate =
+      cause?.code === "23505" || (e instanceof Error && e.message === "slug");
+    return {
+      success: false as const,
+      error: duplicate
+        ? "Адрес страницы или аккаунт уже используется другим автором."
+        : "Не удалось сохранить профиль. Проверьте привязку аккаунта и повторите попытку.",
+    };
   }
 }
 
-export async function deleteAuthorProfile(userId: string) {
-  const actor = await requireStaff();
-  if (actor.role !== "superadmin") return { success: false, error: "Только superadmin может менять роль автора" };
+export async function deleteAuthorProfile(id: string) {
+  const actor = await requireMediaAdmin();
   try {
-    await db.transaction(async tx => {
-      const [freshActor] = await tx.select().from(users).where(eq(users.id, actor.id)).for("update");
-      if (freshActor?.role !== "superadmin" || !hasFilterProfile(freshActor)) throw new Error("Нет прав");
-      const [target] = await tx.select().from(users).where(eq(users.id, userId)).for("update");
-      if (!target) throw new Error("Пользователь не найден");
-      await tx.delete(authorProfiles).where(eq(authorProfiles.userId, userId));
-      if (target.role === "author") await tx.update(users).set({ role: "client" }).where(eq(users.id, userId));
+    await db.transaction(async (tx) => {
+      await lockAdmin(tx, actor.id);
+      const [profile] = await tx
+        .select()
+        .from(profiles)
+        .where(eq(profiles.id, z.string().uuid().parse(id)))
+        .for("update");
+      if (!profile) throw Error("missing");
+      if (profile.userId) throw Error("owner");
+      const [linkedVideo] = await tx
+        .select({ id: videos.id })
+        .from(videos)
+        .where(eq(videos.authorProfileId, id))
+        .limit(1);
+      if (linkedVideo) throw Error("linked");
+      await tx.delete(profiles).where(eq(profiles.id, id));
     });
-
-    revalidatePath("/dashboard/authors");
-    revalidatePath("/authors");
-    return { success: true };
-  } catch (error) {
-    console.error("Ошибка при удалении профиля:", error);
-    return { success: false, error: "Не удалось удалить профиль" };
+    refreshMedia();
+    return { success: true as const };
+  } catch (e) {
+    return {
+      success: false as const,
+      error:
+        e instanceof Error && e.message === "owner"
+          ? "К профилю привязан аккаунт. Вместо удаления скройте профиль."
+          : "Не удалось удалить профиль. Проверьте связанные уроки и статьи.",
+    };
   }
 }

@@ -42,7 +42,7 @@ export async function deleteServiceCategory(id: string) {
     revalidatePath("/dashboard/services");
     return { success: true };
   } catch (error) {
-    console.error("Ошибка при удалении категории услуг:", error);
+    console.error("Ошибка при удалении категории услуг");
     return { success: false };
   }
 }
@@ -69,7 +69,7 @@ export async function createService(data: any) {
     revalidatePath("/dashboard/services");
     return { success: true, id };
   } catch (error) {
-    console.error("Ошибка создания услуги:", error);
+    console.error("Ошибка создания услуги");
     return { success: false };
   }
 }
@@ -86,7 +86,7 @@ export async function updateService(id: string, data: any) {
     revalidatePath("/dashboard/services");
     return { success: true };
   } catch (error) {
-    console.error("Ошибка обновления услуги:", error);
+    console.error("Ошибка обновления услуги");
     return { success: false };
   }
 }
@@ -225,7 +225,7 @@ export async function registerForService(
         );
       }
     } catch (tgError) {
-      console.error("Ошибка Telegram:", tgError);
+      console.error("Ошибка Telegram");
     }
 
     revalidatePath("/dashboard/my-services");

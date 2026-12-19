@@ -32,6 +32,7 @@ function source(file) {
       auth: async () => ({ userId: actor }),
       currentUser: async () => actor ? { id: actor, firstName: 'Synthetic', lastName: 'Member', imageUrl: '', primaryEmailAddressId: 'primary', emailAddresses: [{ id: 'primary', emailAddress: `${actor}@example.invalid` }] } : null,
     };
+    if (id === 'next/headers') return {headers:async()=>new Map(),cookies:async()=>new Map()};
     if (id === 'next/cache') return { revalidatePath() {} };
     if (id === 'next/navigation') return { redirect(location) { throw Object.assign(new Error('redirect'), { location }); } };
     if (id === 'next/server') return { after: callback => afterCallbacks.push(callback) };
@@ -66,8 +67,12 @@ const profilePayload = (override = {}) => ({ affiliation: 'maternal', gender: 'f
   await pg.exec(statements.join('\n'));
   await pg.exec(`INSERT INTO users(id,email,is_profile_complete,jewish_status,children_data) VALUES ('legacy','legacy@example.invalid',true,'Еврей по материнской линии','[{"name":"Original child","dateOfBirth":"2020-01-01"}]');`);
   await test('video author projection works on baseline without any filtering columns', async () => {
-    await pg.exec(`INSERT INTO videos(id,title,link,author_id) VALUES ('00000000-0000-4000-8000-000000000001','Synthetic video','https://example.invalid/video','legacy');`);
-    const result=await source('actions/video.ts').getVideos();assert.equal(result.length,1);assert.equal(result[0].title,'Synthetic video');
+    // Exercise the real projection before either of the video migrations.
+    await pg.exec(`ALTER TABLE videos DROP COLUMN author_profile_id, DROP COLUMN first_published_at, DROP COLUMN youtube_id;
+    ALTER TABLE author_profiles DROP COLUMN display_name, DROP COLUMN photo_url;
+    INSERT INTO author_profiles(user_id,slug) VALUES('legacy','legacy-speaker');
+    INSERT INTO videos(id,title,link,author_id,status,is_published) VALUES ('00000000-0000-4000-8000-000000000001','Synthetic video','https://youtu.be/AbcDef12345','legacy','published',true);`);
+    const result=await source('lib/public-authors.ts').publicVideos();assert.equal(result.length,1);assert.equal(result[0].title,'Synthetic video');
   });
   const migration = ['0004_community_filtering.sql','0005_giyur_stage.sql'].map(file=>fs.readFileSync(path.join(ROOT,'drizzle',file),'utf8')).join('\n');
   await test('additive migration preserves legacy fields and child entries', async () => {
@@ -91,11 +96,12 @@ const profilePayload = (override = {}) => ({ affiliation: 'maternal', gender: 'f
   const legacyEvent = source('actions/event-registration.ts');
   const userActions = source('actions/user.ts');
   const oldChildren = source('actions/kids-profile.ts');
+  const validDetails={firstName:"Synthetic",lastName:"Member",dateOfBirth:new Date("1990-01-02"),city:"Ришон ле-Цион",cityId:"8300",maritalStatus:"single",phone:"+972501234567",agreedToPrivacy:true};
   const ownChild = { id: 'child-mom', parentId: 'mom', name: 'Own child', gender:'female',dateOfBirth: '2020-02-01' };
   await db.insert(users).values([
-    { id:'mom',email:'mom@example.invalid',gender:'female',affiliation:'maternal',filterVersion:2,filterCompletedAt:new Date("2026-10-20T00:00:00Z"),isProfileComplete:true,childrenData:[ownChild] },
-    { id:'mom-other',email:'mom-other@example.invalid',gender:'female',affiliation:'maternal',filterVersion:2,filterCompletedAt:new Date("2026-10-20T00:00:00Z"),isProfileComplete:true,childrenData:[{...ownChild,id:'child-other',parentId:'mom-other'}] },
-    { id:'father',email:'father@example.invalid',gender:'male',affiliation:'maternal',filterVersion:2,filterCompletedAt:new Date("2026-10-20T00:00:00Z"),isProfileComplete:true,childrenData:[{...ownChild,id:'child-father',parentId:'father'}] },
+    { ...validDetails,id:'mom',email:'mom@example.invalid',gender:'female',affiliation:'maternal',filterVersion:2,filterCompletedAt:new Date("2026-10-20T00:00:00Z"),isProfileComplete:true,childrenData:[ownChild] },
+    { ...validDetails,id:'mom-other',email:'mom-other@example.invalid',gender:'female',affiliation:'maternal',filterVersion:2,filterCompletedAt:new Date("2026-10-20T00:00:00Z"),isProfileComplete:true,childrenData:[{...ownChild,id:'child-other',parentId:'mom-other'}] },
+    { ...validDetails,id:'father',email:'father@example.invalid',gender:'male',affiliation:'maternal',filterVersion:2,filterCompletedAt:new Date("2026-10-20T00:00:00Z"),isProfileComplete:true,childrenData:[{...ownChild,id:'child-father',parentId:'father'}] },
     { id:'father-unknown',email:'father-unknown@example.invalid',gender:'male' },
     { id:'father-none',email:'father-none@example.invalid',gender:'male',affiliation:'none',filterVersion:2,filterCompletedAt:new Date("2026-10-20T00:00:00Z"),isProfileComplete:true },
     { id:'giyur',email:'giyur@example.invalid',gender:'female',affiliation:'giyur',filterVersion:2,filterCompletedAt:new Date("2026-10-20T00:00:00Z"),isProfileComplete:true },
@@ -115,14 +121,19 @@ const profilePayload = (override = {}) => ({ affiliation: 'maternal', gender: 'f
   });
   for (const gender of ['female','male']) for (const affiliation of ['maternal','giyur']) {
     for (const stage of affiliation === 'giyur' ? [null,'advanced','completed'] : [null]) {
-      await test(`${gender} ${affiliation}/${stage}: form persists, admits self and enforces child rights`, async () => {
+      await test(`${gender} ${affiliation}/${stage}: questionnaire gate and child rights`, async () => {
         actor = `admission-${gender}-${affiliation}-${stage}`;
         await db.insert(users).values({id:actor,email:actor+'@example.invalid',giyurStage:stage,childrenData:[{id:actor+'-child',name:'Existing child',gender:'female',dateOfBirth:'2020-01-01'}]});
         const canChildren = gender === 'female' && (affiliation === 'maternal' || stage === 'completed');
         const data = profilePayload({gender,affiliation,hasChildren:true,childrenData:canChildren ? [{id:actor+'-child',name:'Existing child',gender:'female',dateOfBirth:'2020-01-01'}] : []});
         if (stage !== null) data.giyurStage = stage;
         const saved = await filter.saveCommunityProfile(actor,data);
-        assert.equal(saved.success,true); assert.equal(saved.redirectTo,'/dashboard/events');
+        if (affiliation==='giyur' && stage===null) {
+          assert.equal(saved.success,false);
+          assert.equal((await event.registerForEvent('event-free',actor)).success,false);
+          return;
+        }
+        assert.equal(saved.success,true); assert.equal(saved.redirectTo,'/dashboard');
         assert.equal(saved.access.canRegisterSelf,true); assert.equal(saved.access.canViewEvents,true);
         const profile = (await db.select().from(users).where(eq(users.id,actor)))[0];
         assert.equal(profile.giyurStage,stage); assert.equal(profile.affiliation,affiliation);
@@ -139,14 +150,14 @@ const profilePayload = (override = {}) => ({ affiliation: 'maternal', gender: 'f
     for (const url of ['https://outside.example.invalid','//outside.example.invalid','/\\outside.example.invalid','/events/%2Foutside','/sso-callback','/sign-in','/auth/complete?returnTo=/auth/complete','/events/test\n']) assert.equal(policy.safeReturnTo(url),'/dashboard');
     assert.equal(policy.safeReturnTo('/events/event-free'),'/events/event-free');
   });
-  await test('guest receives no event list, details, categories or foreign family', async () => {
-    actor = null; assert.equal(await event.getEventById('event-free'),null);
-    assert.equal((await event.getEvents()).length,0); assert.equal((await event.getPublicEventsPaginated()).events.length,0);
+  await test('guest sees public listings without checkout data or foreign family', async () => {
+    actor = null; assert.equal((await event.getEventById('event-free')).id,'event-free');assert.equal((await event.getEventById('event-paid')).paymentUrl,undefined);
+    assert.ok((await event.getEvents()).length>0); assert.ok((await event.getPublicEventsPaginated()).events.length>0);
     assert.equal((await event.getEventCategories()).length,0); assert.equal(await event.getUserFamilyData('mom'),null);
     assert.equal((await event.registerForEvent('event-free','mom')).success,false);
   });
   await test('new Google account cannot skip questionnaire using the login branch', async () => {
-    actor='new-google'; assert.equal(await event.getEventById('event-free'),null);
+    actor='new-google'; assert.equal((await event.getEventById('event-free')).id,'event-free');assert.equal((await event.getEventById('event-paid')).paymentUrl,undefined);
     assert.equal((await event.registerForEvent('event-free',actor)).success,false);
   });
   await test('missing/unknown fields, foreign user ID and forged role do not complete a profile', async () => {
@@ -160,8 +171,9 @@ const profilePayload = (override = {}) => ({ affiliation: 'maternal', gender: 'f
     const saved=(await db.select().from(users).where(eq(users.id,actor)))[0]; assert.equal(saved.gender,'female'); assert.equal(saved.affiliation,'maternal'); assert.equal(saved.filterVersion,2); assert.ok(saved.filterCompletedAt); assert.equal(saved.filterRevision,1); assert.equal(saved.isProfileComplete,true);
     assert.equal((await event.getEventById('event-free')).id,'event-free');
   });
-  await test('combined giyur saves full form without inferring completion or child rights', async () => {
-    actor='giyur'; const result=await filter.saveCommunityProfile(actor,profilePayload({affiliation:'giyur'})); assert.equal(result.success,true); assert.equal(result.access.canRegisterSelf,true);
+  await test('combined giyur requires an explicit stage before granting access', async () => {
+    actor='giyur'; assert.equal((await filter.saveCommunityProfile(actor,profilePayload({affiliation:'giyur'}))).success,false);
+    const result=await filter.saveCommunityProfile(actor,profilePayload({affiliation:'giyur',giyurStage:'advanced'})); assert.equal(result.success,true); assert.equal(result.access.canRegisterSelf,true);
     assert.equal((await childrenAction.saveOwnChildren([{name:'New child',gender:'female',dateOfBirth:'2020-01-01'}])).success,false);
   });
   await test('advanced giyur woman registers herself but no child through every existing entry point', async () => {
@@ -196,8 +208,8 @@ const profilePayload = (override = {}) => ({ affiliation: 'maternal', gender: 'f
     assert.equal((await event.registerForEvent('event-child-complete',actor,undefined,{childIds:['giyur-old-child']})).success,false);
   });
   await test('third branch accepts only minimal choice, preserves family and revokes fresh actions', async () => {
-    actor='mom'; assert.equal((await filter.saveResourceChoice(actor,profilePayload({affiliation:'none'}))).success,false);
-    const result=await filter.saveResourceChoice(actor,{affiliation:'none',gender:'female',expectedRevision:0}); assert.equal(result.success,true);
+    actor='mom'; assert.equal((await filter.saveResourceChoice(actor,profilePayload({affiliation:'none'}))).stopped,false);
+    const result=await filter.saveResourceChoice(actor,{affiliation:'none',gender:'female',expectedRevision:0}); assert.equal(result.stopped,true); assert.equal(result.success,undefined);
     const saved=(await db.select().from(users).where(eq(users.id,actor)))[0]; assert.equal(saved.childrenData[0].id,'child-mom'); assert.equal(saved.affiliation,'none');
     assert.equal((await event.registerForEvent('event-free',actor,undefined,{family:{self:true}})).success,false);
     assert.equal((await filter.saveCommunityProfile(actor,profilePayload({childrenData:[{id:'child-mom',name:'Own child',gender:'female',dateOfBirth:'2020-02-01'}]}))).success,false);
@@ -315,11 +327,11 @@ const profilePayload = (override = {}) => ({ affiliation: 'maternal', gender: 'f
   await test('fresh profile changes revoke old prepared registration requests', async () => {
     actor='mom-other'; await db.update(users).set({gender:'male'}).where(eq(users.id,actor));
     assert.equal((await event.registerForEvent('event-free',actor,undefined,{childIds:['child-other']})).success,false);
-    await db.update(users).set({affiliation:'none'}).where(eq(users.id,actor)); assert.equal(await event.getEventById('event-free'),null);
+    await db.update(users).set({affiliation:'none'}).where(eq(users.id,actor)); assert.equal((await event.registerForEvent('event-free',actor)).success,false); assert.equal((await event.getEventById('event-free')).id,'event-free');assert.equal((await event.getEventById('event-paid')).paymentUrl,undefined);
   });
   await test('nullable canonical email preserves child applications and registration without inventing an address', async () => {
     const mom='null-email-mom',father='null-email-father';
-    await db.insert(users).values([{id:mom,email:null,firstName:'Synthetic',gender:'female',affiliation:'maternal',filterVersion:2,filterCompletedAt:new Date(),isProfileComplete:true,childrenData:[{id:'null-email-child',parentId:mom,name:'Synthetic child',gender:'female',dateOfBirth:'2020-01-01'}]},
+    await db.insert(users).values([{...validDetails,id:mom,email:null,gender:'female',affiliation:'maternal',filterVersion:2,filterCompletedAt:new Date(),isProfileComplete:true,childrenData:[{id:'null-email-child',parentId:mom,name:'Synthetic child',gender:'female',dateOfBirth:'2020-01-01'}]},
       {id:father,email:null,firstName:'Synthetic',gender:'male',affiliation:'none',filterVersion:2,filterCompletedAt:new Date(),isProfileComplete:true}]);
     actor=mom;assert.equal((await kids.submitKidsApplication({programTitle:'Творческие мастерские',childIds:['null-email-child']})).success,true);
     assert.equal((await db.select().from(kidsApplications).where(eq(kidsApplications.userId,mom)))[0].email,'');

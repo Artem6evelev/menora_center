@@ -59,7 +59,7 @@ export async function updateKidsApplicationStatus(
     revalidatePath("/dashboard/kids-applications");
     return { success: true };
   } catch (error) {
-    console.error("Ошибка изменения статуса:", error);
+    console.error("Ошибка изменения статуса");
     return { success: false, error: "Ошибка БД" };
   }
 }
@@ -72,7 +72,7 @@ export async function deleteKidsApplication(id: string) {
     revalidatePath("/dashboard/kids-applications");
     return { success: true };
   } catch (error) {
-    console.error("Ошибка удаления:", error);
+    console.error("Ошибка удаления");
     return { success: false, error: "Ошибка БД" };
   }
 }

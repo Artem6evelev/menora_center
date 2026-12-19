@@ -1,6 +1,5 @@
 "use server";
-import { openProfileEvent } from "@/lib/events/open-profile";
-import { openEventProfileInput } from "@/lib/community/validation";
+import { canEnterDashboard } from "@/lib/community/questionnaire";
 import { interestVisitor } from "@/lib/events/http";
 import { linkVisitorInterests } from "@/lib/events/interests";
 import { auth, currentUser } from "@clerk/nextjs/server";
@@ -12,7 +11,6 @@ import { communityRegistrationDrafts as drafts, users } from "@/lib/db/schema";
 import { fullProfileInput } from "@/lib/community/validation";
 import { FILTER_VERSION, communityAccess, eventReturnTo } from "@/lib/community/policy";
 import { draftForm, draftReady } from "@/lib/community/draft-progress";
-import { eventDestination } from "@/lib/community/event-return";
 import { draftCookieName, hashDraftToken, registrationAttemptToken, validAttemptId } from "@/lib/community/drafts";
 import { writeCommunityProfile } from "@/lib/community/profile-write";
 import { CommunityError, communityErrorMessage } from "@/lib/community/errors";
@@ -24,10 +22,8 @@ export async function prepareRegistrationDraft(raw: unknown, attemptId: string, 
   try {
     if ((await auth()).userId) throw new CommunityError("Вы уже вошли. Обновите страницу перед сохранением.");
     if (!validAttemptId(attemptId)) throw new CommunityError("Повторите отправку анкеты");
-    const candidateTarget = returnTo ?? (raw && typeof raw === "object" && "returnTo" in raw ? raw.returnTo : undefined);
-    const openEventId = await openProfileEvent(raw, candidateTarget);
-    const payload = openEventId ? openEventProfileInput.parse(raw) : fullProfileInput.parse(raw);
-    if (payload.childrenData?.some(child => child.id || !child.gender)) throw new CommunityError("Для нового ребёнка укажите пол. Существующие дети доступны только после входа в свой профиль");
+    const payload = fullProfileInput.parse(raw);
+    if ("childrenData" in payload && Array.isArray(payload.childrenData) && payload.childrenData.some(child => child.id || !child.gender)) throw new CommunityError("Для нового ребёнка укажите пол. Существующие дети доступны только после входа в свой профиль");
     if (JSON.stringify(payload).length > 25000) throw new CommunityError("Анкета слишком велика");
     const existingHash = await registrationAttemptToken(attemptId);
     const [existing] = await db.select().from(drafts).where(eq(drafts.id, attemptId));
@@ -65,16 +61,14 @@ export async function completeRegistrationDraft(id: string, reviewedInput?: unkn
       if (!draft || draft.expiresAt <= new Date() || draft.filterVersion !== FILTER_VERSION || (draft.ownerId && draft.ownerId !== userId) || ((draft.payload as any)?.identityId && (draft.payload as any).identityId !== userId)) throw new CommunityError("Анкета не относится к этой попытке входа");
       if (draft.consumedAt) {
         const [profile] = await tx.select().from(users).where(eq(users.id, userId));
+        if (!canEnterDashboard(profile)) throw new CommunityError("Заполните анкету");
         const access = communityAccess(profile);
         return { revision: profile?.filterRevision || 0, access, welcome: false, email: "",
-          redirectTo: await eventDestination((draft.payload as any)?.returnTo, tx) };
+          redirectTo: "/dashboard" };
       }
-      const resourceOnly = typeof reviewedInput === "object" && reviewedInput !== null && "affiliation" in reviewedInput && reviewedInput.affiliation === "none" && !("firstName" in reviewedInput);
       if (reviewedInput === undefined && !draftReady(draft.payload)) throw new CommunityError("Проверьте обязательные поля и сохраните анкету");
       const form = reviewedInput === undefined ? draftForm(draft.payload) : reviewedInput;
-      const destination = eventReturnTo((draft.payload as any)?.returnTo);
-      const openEventId = resourceOnly ? undefined : await openProfileEvent(form, destination, tx);
-      const saved = await writeCommunityProfile(tx, identity, { ...(form as object), returnTo: destination }, resourceOnly, reviewedInput === undefined ? draft.createdAt : undefined, openEventId);
+      const saved = await writeCommunityProfile(tx, identity, form, reviewedInput === undefined ? draft.createdAt : undefined);
       const visitor = await interestVisitor();
       if (visitor.hash) { const [canonical] = await tx.select().from(users).where(eq(users.id, userId)); await linkVisitorInterests(tx, visitor.hash, canonical); }
       // Claim, profile/children/history and the server completion stamp commit together.

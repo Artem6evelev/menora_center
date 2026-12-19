@@ -1,27 +1,32 @@
-import { requireDashboardFilter } from "@/lib/community/server";
-// app/dashboard/authors/page.tsx
-import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
-import { db } from "@/lib/db";
-import { users } from "@/lib/db/schema";
-import { eq } from "drizzle-orm";
-import { getAdminAuthorsList } from "@/actions/authors.actions";
+import { requireDashboardFilter } from "@/lib/community/server";
+import { mediaReady } from "@/lib/media-write";
+import { locale } from "@/lib/locale";
+import {
+  getAdminAuthorsList,
+  authorCandidates,
+} from "@/actions/authors.actions";
 import AdminAuthorsClient from "@/components/dashboard/authors/admin-authors-client";
+import { MediaUnavailable } from "@/components/dashboard/media-ui";
 
-export default async function AdminAuthorsPage() {
-  await requireDashboardFilter();
-  const { userId } = await auth();
-  if (!userId) redirect("/sign-in");
+export default async function AdminAuthorsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ lang?: string }>;
+}) {
+  const actor = await requireDashboardFilter();
+  if (actor.role !== "superadmin") redirect("/dashboard");
+  if (!(await mediaReady())) return <MediaUnavailable />;
 
-  // === ПРОВЕРКА ПРАВ ДОСТУПА ===
-  const [dbUser] = await db.select().from(users).where(eq(users.id, userId));
-
-  // Пускаем сюда только админов и суперадминов
-  if (!dbUser || (dbUser.role !== "admin" && dbUser.role !== "superadmin")) {
-    redirect("/dashboard");
-  }
-
-  const authorsList = await getAdminAuthorsList();
-
-  return <AdminAuthorsClient authors={authorsList} />;
+  const [authors, people] = await Promise.all([
+    getAdminAuthorsList(),
+    authorCandidates(),
+  ]);
+  return (
+    <AdminAuthorsClient
+      authors={authors}
+      people={people}
+      lang={locale((await searchParams).lang)}
+    />
+  );
 }

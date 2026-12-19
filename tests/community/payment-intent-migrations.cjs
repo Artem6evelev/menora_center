@@ -3,7 +3,10 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
 const root=path.resolve(__dirname,'../..'),out=process.env.COMMUNITY_TEST_OUTPUT||'/tmp/menora-payment-intent-migrations',checks=[];
 async function test(name,fn){await fn();checks.push({name,status:'PASS'});console.log('PASS '+name);}
 (async()=>{fs.mkdirSync(out,{recursive:true});
-const entries=JSON.parse(fs.readFileSync(root+'/drizzle/meta/_journal.json')).entries,latest=entries.at(-1);
+const journal=JSON.parse(fs.readFileSync(root+'/drizzle/meta/_journal.json')).entries;
+const targets=journal.filter(entry=>/^\d{14}_event_payment_intent_tracking$/.test(entry.tag));
+assert.equal(targets.length,1);
+const latest=targets[0], entries=journal.slice(0,journal.indexOf(latest)+1);
 assert.match(latest.tag,/^\d{14}_event_payment_intent_tracking$/);
 const body=fs.readFileSync(root+'/supabase/migrations/'+latest.tag+'.sql','utf8');assert.equal(body,fs.readFileSync(root+'/drizzle/'+latest.tag+'.sql','utf8'));
 for(const [runtime,major]of [['/tmp/menora-pg17-runtime',17],['/tmp/menora-filter-test-runtime',18]]){

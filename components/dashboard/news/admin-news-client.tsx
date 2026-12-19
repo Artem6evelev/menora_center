@@ -1,5 +1,6 @@
 "use client";
 
+import NextImage from "next/image";
 import { useState, useEffect } from "react";
 import {
   Plus,
@@ -222,7 +223,7 @@ export default function AdminNewsClient({
             <div className="flex items-center gap-4">
               <div className="w-16 h-16 rounded-xl bg-neutral-200 dark:bg-neutral-800 overflow-hidden flex-shrink-0">
                 {item.imageUrl ? (
-                  <img
+                  <NextImage unoptimized width={960} height={540}
                     src={item.imageUrl}
                     alt=""
                     className="w-full h-full object-cover"

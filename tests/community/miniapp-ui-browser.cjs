@@ -1,9 +1,9 @@
 /* Local Chromium E2E. Actual Mini App UI + API + HMAC + sessions + SQL.
  * Telegram SDK/native chrome are explicit synthetic adapters, not real WebView acceptance. */
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-const {chromium}=require('/tmp/menora-browser-runtime/node_modules/playwright');
+const {chromium}=require('playwright');
 const {installSdk}=require('./miniapp-ui-sdk.cjs');
-const base='http://127.0.0.1:3342',out=process.env.COMMUNITY_TEST_OUTPUT||path.resolve(__dirname,'../../docs/miniapp-ui-v1/evidence');
+const { base, out, chooseStage, clarifyStage, stopped } = require('./miniapp-questionnaire.cjs');
 const checks=[],errors=[],shots=[];let browser,id=760010;
 async function test(name,fn){await fn();checks.push({name,status:'PASS'});console.log('PASS '+name);}
 async function shot(page,name){await page.screenshot({path:path.join(out,name+'.png'),fullPage:true});shots.push(name+'.png');}
@@ -30,18 +30,24 @@ async function fields(page){
  const probe=await (await fetch(base+'/api/test-miniapp-state')).json();assert.equal(probe.testDatabase,'isolated-pglite');
  const reset=await (await fetch(base+'/api/test-state',{method:'POST',headers:{'content-type':'application/json'},body:'{}'})).json();assert.equal(reset.testDatabase,'isolated-pglite');assert.equal(reset.reset,true);
  for(const [name,width,height] of [['390',390,844],['320',320,700],['desktop',1280,1000]]){
-  const {context,page,subject}=await setup({width,height});let bootstraps=0;
-  page.on('request',request=>{if(request.url().endsWith('/bootstrap'))bootstraps++});
+  const {context,page,subject}=await setup({width,height});let bootstraps=0,starts=0;
+  page.on('request',request=>{if(request.url().endsWith('/bootstrap'))bootstraps++;if(request.url().endsWith('/start'))starts++});
   await context.route('**/api/telegram/miniapp/start',async route=>{await new Promise(resolve=>setTimeout(resolve,500));await route.continue()});
   await page.goto(base+'/miniapp');
   await test(name+' splash uses brand and loading before API response',async()=>{await page.getByRole('status').filter({hasText:'Загружаем ваш кабинет'}).waitFor();await shot(page,name+'-splash');});
   await page.locator('[data-screen=filter]').waitFor();
   await test(name+' new subject filter: three choices, initially no gender or stage, no website navigation/footer',async()=>{
-   assert.equal(await page.locator('[name=affiliation]').count(),3);assert.equal(await page.locator('[name=gender]').count(),0);assert.equal(await page.locator('[name=giyurStage]').count(),0);assert.equal(await page.locator('footer').count(),0);assert.equal(await page.locator('.miniapp-nav button').count(),5);await noOverflow(page);await shot(page,name+'-filter');
+   assert.equal(await page.locator('[name=affiliation]').count(),3);assert.equal(await page.locator('[name=gender]').count(),0);assert.equal(await page.locator('[name=giyurStage]').count(),0);assert.equal(await page.locator('footer').count(),0);assert.equal(await page.locator('.miniapp-nav button').count(),0);
+   assert.equal(await page.locator('[data-miniapp-form=filter] input:checked').count(),0);
+   assert.equal((await context.request.get(base+'/api/telegram/miniapp/profile')).status(),401);
+   await noOverflow(page);await shot(page,name+'-filter');
   });
   await test(name+' maternal/giyur reveal gender; none hides it; changing choices retains correct state',async()=>{
-   for(const affiliation of ['maternal','giyur']){await page.locator(`[name=affiliation][value=${affiliation}]`).check();assert.equal(await page.locator('[name=gender]').count(),2);assert.equal(await page.locator('[name=giyurStage]').count(),0);}
-   await page.locator('[name=affiliation][value=none]').check();assert.equal(await page.locator('[name=gender]').count(),0);
+   for(const affiliation of ['maternal','giyur']){await page.locator(`[name=affiliation][value=${affiliation}]`).check();assert.equal(await page.locator('[name=gender]').count(),2);
+    if(affiliation==='giyur')await chooseStage(page);
+    else assert.equal(await page.locator('[name=giyurStage]').count(),0);}
+   await page.locator('[name=affiliation][value=none]').click();await stopped(page);assert.equal(await page.locator('[name=gender]').count(),0);
+   await page.getByRole('button',{name:'Изменить ответ',exact:true}).click();
    await page.locator('[name=affiliation][value=maternal]').check();await page.locator('[name=gender][value=female]').check();await page.getByRole('button',{name:'Продолжить',exact:true}).click();await page.locator('[data-screen=profile]').waitFor();
   });
   await test(name+' questionnaire has canonical CityPicker and no email; consent is required',async()=>{
@@ -63,9 +69,9 @@ async function fields(page){
    await page.getByRole('button',{name:'Сохранить анкету',exact:true}).click();await page.locator('[data-screen=home]').waitFor();
   });
   await test(name+' home persists profile, child, city and consent after reload without repeated bootstrap',async()=>{
-   await noOverflow(page);await shot(page,name+'-home');const before=await state(context),owner=before.identities.find(i=>i.provider_user_id===String(subject)).user_id,user=before.users.find(u=>u.id===owner);
+   assert.equal(await page.locator('.miniapp-nav button').count(),5);await noOverflow(page);await shot(page,name+'-home');const before=await state(context),owner=before.identities.find(i=>i.provider_user_id===String(subject)).user_id,user=before.users.find(u=>u.id===owner);
    assert.equal(user.email,null);assert.equal(user.city_id,'8300');assert.equal(user.agreed_to_privacy,true);assert.equal(user.children_data[0].gender,'male');assert.equal(user.first_name,'Visual');assert.ok(user.date_of_birth.startsWith('1990-02-03'));assert.equal(before.users.filter(u=>u.id===owner).length,1);assert.equal(before.identities.some(i=>i.provider_user_id==='999999'),false);
-   const initial=bootstraps;await page.reload();await page.locator('[data-screen=home]').waitFor();assert.equal(bootstraps,initial);assert.ok(!await page.evaluate(()=>document.cookie.includes('menorah_miniapp_session')));
+   assert.equal(starts,1);await page.reload();await page.locator('[data-screen=home]').waitFor();assert.equal(bootstraps,0);assert.equal(starts,2);assert.ok(!await page.evaluate(()=>document.cookie.includes('menorah_miniapp_session')));
    assert.ok(!(await page.evaluate(()=>Object.keys(localStorage))).some(key=>/session|initData/i.test(key)));
   });
   await test(name+' own profile edit and native BackButton are functional',async()=>{
@@ -78,11 +84,17 @@ async function fields(page){
    await page.getByRole('button',{name:'Выйти',exact:true}).click();await page.locator('[data-screen=logout]').waitFor();assert.equal(await page.getByText('Edited',{exact:true}).count(),0);const response=await context.request.get(base+'/api/telegram/miniapp/profile');assert.equal(response.status(),401);
   });
   await context.close();
-  const resources=await setup({width,height});await resources.page.goto(base+'/miniapp');await resources.page.locator('[data-screen=filter]').waitFor();await resources.page.locator('[name=affiliation][value=none]').check();await resources.page.getByRole('button',{name:'Продолжить',exact:true}).click();await resources.page.locator('[data-screen=resources]').waitFor();
-  await test(name+' resources show exact approved links, no event/profile booking actions and fit viewport',async()=>{
-   await resources.page.locator('a[href="https://noahideworldcenter.org/ru"]').waitFor();
-   for(const href of ['https://noahideworldcenter.org/ru','https://www.gov.il/ru/departments/conversion_authority','https://nativhagiur.org.il/ru/'])assert.equal(await resources.page.locator(`a[href="${href}"]`).count(),1);
-   assert.equal(await resources.page.locator('a[href^="/events"]').count(),0);assert.equal(await resources.page.locator('[name=gender]').count(),0);await noOverflow(resources.page);await shot(resources.page,name+'-resources');await resources.page.reload();await resources.page.locator('[data-screen=resources]').waitFor();
+  const resources=await setup({width,height});await resources.page.goto(base+'/miniapp');await resources.page.locator('[data-screen=filter]').waitFor();await resources.page.locator('[name=affiliation][value=none]').click();
+  await test(name+' registration stop has public links only and creates no identity, profile or session',async()=>{
+   await stopped(resources.page);
+   assert.equal(await resources.page.locator('[name=gender]').count(),0);
+   await noOverflow(resources.page);await shot(resources.page,name+'-resources');
+   const snapshot=await state(resources.context);
+   assert.equal(snapshot.identities.some(i=>i.provider_user_id===String(resources.subject)),false);
+   assert.equal(snapshot.contacts.some(c=>c.telegram_user_id===String(resources.subject)),false);
+   assert.equal((await resources.context.request.get(base+'/api/telegram/miniapp/profile')).status(),401);
+   await resources.page.reload();await resources.page.locator('[data-screen=filter]').waitFor();
+   assert.equal(await resources.page.locator('[data-miniapp-form=filter] input:checked').count(),0);
   });await resources.context.close();
  }
  await test('bootstrap error has branded recovery and retry completes the same synthetic identity',async()=>{
@@ -90,7 +102,7 @@ async function fields(page){
   await page.goto(base+'/miniapp');await page.locator('[data-screen=error]').waitFor();await shot(page,'390-bootstrap-error');await page.getByRole('button',{name:'Попробовать ещё раз',exact:true}).click();await page.locator('[data-screen=filter]').waitFor();await context.close();
  });
  for(const kind of ['male','giyur-unknown','giyur-advanced','giyur-male','giyur-completed'])await test(kind+' existing profile enforces child editor visibility and retains stored children',async()=>{
-  const {context,page}=await setup({width:390,height:844},kind);await page.goto(base+'/miniapp');await page.locator('[data-screen=home]').waitFor();await page.locator('.miniapp-action-card').filter({hasText:'Мой профиль'}).click();await page.locator('#profile-firstName').waitFor();assert.equal(await page.getByRole('button',{name:'Добавить ребёнка',exact:true}).count(),kind==='giyur-completed'?1:0);assert.equal(await page.locator('[name=giyurStage]').count(),0);await noOverflow(page);await shot(page,'390-'+kind);await context.close();
+  const {context,page}=await setup({width:390,height:844},kind);await page.goto(base+'/miniapp');if(kind==='giyur-unknown')await clarifyStage(page);await page.locator('[data-screen=home]').waitFor();await page.locator('.miniapp-action-card').filter({hasText:'Мой профиль'}).click();await page.locator('#profile-firstName').waitFor();assert.equal(await page.getByRole('button',{name:'Добавить ребёнка',exact:true}).count(),kind==='giyur-completed'?1:0);assert.equal(await page.locator('[name=giyurStage]').count(),0);assert.equal((await (await context.request.get(base+'/api/telegram/miniapp/profile')).json()).profile.childrenData.length,1);await noOverflow(page);await shot(page,'390-'+kind);await context.close();
  });
  await test('Hebrew Telegram metadata stays Russian/LTR and preserves safe areas through theme/viewport events',async()=>{
   const {context,page}=await setup({width:390,height:844},'home','he',{platform:'android',safeArea:{top:10,bottom:12,left:6,right:8},contentSafeArea:{top:20,bottom:4,left:2,right:4}});await page.goto(base+'/miniapp');await page.locator('[data-screen=home]').waitFor();await page.getByRole('heading',{name:/Шалом, Synthetic/}).waitFor();

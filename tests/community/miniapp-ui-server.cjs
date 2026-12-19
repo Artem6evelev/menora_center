@@ -62,11 +62,23 @@ function request(body, tag, origin = base) { return new Request(base+'/api/teleg
   await test('profile and filter require Mini App cookie; Clerk/client identity fields cannot authenticate',async()=>{
    assert.equal((await profile.GET()).status,401);await post(filter,{affiliation:'none'},undefined,401);
   });
+  // Existing Telegram contacts (e.g. from the bot) can open a session without a
+  // complete questionnaire. Bootstrap must not provision first-time visitors.
+  const provisionContact=async(id,language='ru')=>{
+   const data=source('lib/telegram/miniapp-init-data.ts').validateTelegramMiniAppInitData(initData(id,language));
+   await source('lib/telegram/miniapp-user.ts').withTelegramMiniAppUser(data,async(_tx,{user})=>user.id);
+  };
+  await test('unknown signed contact gets no session or database account on bootstrap',async()=>{
+   const denied=await post(bootstrap,{initData:initData(750001)},undefined,403);
+   assert.equal(denied.data.error,'registration_required');assert.equal(denied.response.cookies.has(cookie),false);
+   assert.equal(await stored(750001),undefined);
+  });
+  await provisionContact(750001);
   let state=await login(750001);
-  await test('own profile DTO contains editable fields only, no email/role/identity/stage/revision and an opaque version tag',async()=>{
+  await test('own profile DTO contains editable fields only, no email/role/identity/internal revision and an opaque version tag',async()=>{
    assert.equal(state.data.summary.nextStep,'filter');assert.match(state.tag,/^"[0-9a-f]{64}"$/);
-   for(const key of ['id','userId','email','role','filterRevision','giyurStage','telegramUserId'])assert.ok(!Object.hasOwn(state.data.profile,key));
-   assert.equal(state.data.profile.agreedToPrivacy,false);assert.equal(state.response.headers.get('cache-control'),'no-store');assert.equal(state.data.languageCode,'ru');
+   for(const key of ['id','userId','email','role','filterRevision','telegramUserId'])assert.ok(!Object.hasOwn(state.data.profile,key));
+   assert.equal(state.data.profile.giyurStage,null);assert.equal(state.data.profile.agreedToPrivacy,false);assert.equal(state.response.headers.get('cache-control'),'no-store');assert.equal(state.data.languageCode,'ru');
   });
   await test('resume rejects a cookie from another Telegram account before returning profile data',async()=>{
    await post(resume,{initData:initData(759999)},undefined,401);
@@ -86,8 +98,8 @@ function request(body, tag, origin = base) { return new Request(base+'/api/teleg
   });
   await test('questionnaire cannot bypass current filter',async()=>{await post(profile,fields(),state.tag,403);});
   await test('maternal and giyur filter require gender server-side',async()=>{for(const affiliation of ['maternal','giyur'])await post(filter,{affiliation},state.tag,400);});
-  await test('filter strictly rejects extra identity/role/stage fields and unknown categories',async()=>{
-   for(const body of [{affiliation:'other'},{affiliation:'maternal',gender:'other'},{affiliation:'maternal',gender:'female',userId:'someone'},{affiliation:'giyur',gender:'female',giyurStage:'completed'},{affiliation:'maternal',gender:'female',role:'admin'}])await post(filter,body,state.tag,400);
+  await test('filter strictly rejects extra identity/role fields, inappropriate or missing stage and unknown categories',async()=>{
+   for(const body of [{affiliation:'other'},{affiliation:'maternal',gender:'other'},{affiliation:'maternal',gender:'female',userId:'someone'},{affiliation:'maternal',gender:'female',giyurStage:'completed'},{affiliation:'giyur',gender:'female'},{affiliation:'giyur',gender:'female',giyurStage:'other'},{affiliation:'maternal',gender:'female',role:'admin'}])await post(filter,body,state.tag,400);
   });
   await test('maternal female filter stamps shared FILTER_VERSION and opens questionnaire with prospective child permission',async()=>{
    state=await post(filter,{affiliation:'maternal',gender:'female'},state.tag);assert.equal(state.data.summary.nextStep,'profile');assert.equal(state.data.permissions.canEditChildren,true);
@@ -126,15 +138,27 @@ function request(body, tag, origin = base) { return new Request(base+'/api/teleg
    const ticket=(await pg.query("SELECT * FROM event_participants WHERE id='miniapp-history-ticket'")).rows[0];assert.equal(ticket.status,'paid');assert.equal(ticket.extra_data.totalAmount,123);assert.equal(ticket.extra_data.childrenSnapshot[0].id,child.id);
   });
   for(const [id,affiliation,gender,stage,childPermission] of [[750002,'maternal','male',null,false],[750003,'giyur','female',null,false],[750004,'giyur','female','advanced',false],[750005,'giyur','female','completed',true],[750006,'giyur','male','completed',false]])await test(`${affiliation}/${gender}/${stage}: server permits self questionnaire and enforces child editing`,async()=>{
-   let person=await login(id);person=await post(filter,{affiliation,gender},person.tag);const owner=await stored(id);
+   await provisionContact(id);
+   let person=await login(id);
+   if(affiliation==='giyur'&&!stage){
+    await post(filter,{affiliation,gender},person.tag,400);
+    assert.equal((await stored(id)).filter_version,null);
+   }
+   person=await post(filter,{affiliation,gender,...(affiliation==='giyur'?{giyurStage:stage??'advanced'}:{})},person.tag);
+   const owner=await stored(id);assert.equal(owner.giyur_stage,affiliation==='giyur'?(stage??'advanced'):null);
    await pg.query('UPDATE users SET giyur_stage=$1,children_data=$2 WHERE id=$3',[stage,[{id:'existing-'+id,name:'Existing synthetic child',dateOfBirth:'2020-01-01',gender:'female'}],owner.id]);
    person=await read();assert.equal(person.data.permissions.canEditChildren,childPermission);
+   if(affiliation==='giyur'&&!stage){
+    assert.equal(person.data.summary.nextStep,'filter');assert.equal(person.data.permissions.needsGiyurStage,true);
+    await post(profile,fields(),person.tag,400);
+    person=await post(filter,{affiliation,gender,giyurStage:'advanced'},person.tag);
+   }
    if(!childPermission)await post(profile,fields({hasChildren:true,childrenData:[{name:'Forbidden',dateOfBirth:'2020-01-01',gender:'female'}]}),person.tag,400);
    person=await post(profile,fields({hasChildren:true,...(childPermission?{childrenData:person.data.profile.childrenData}:{})}),person.tag);assert.equal(person.data.summary.nextStep,'home');assert.equal((await stored(id)).children_data[0].id,'existing-'+id);
    if(!childPermission){person=await post(profile,fields({hasChildren:true,childrenData:[]}),person.tag);assert.equal((await stored(id)).children_data.length,1);}
   });
   await test('none requires no gender, remains resources and cannot POST full questionnaire',async()=>{
-   let person=await login(750007);person=await post(filter,{affiliation:'none'},person.tag);assert.equal(person.data.summary.nextStep,'resources');assert.equal(person.data.profile.gender,null);assert.equal(person.data.permissions.canEditChildren,false);await post(profile,fields(),person.tag,403);
+   await provisionContact(750007);let person=await login(750007);person=await post(filter,{affiliation:'none'},person.tag);assert.equal(person.data.summary.nextStep,'resources');assert.equal(person.data.profile.gender,null);assert.equal(person.data.permissions.canEditChildren,false);await post(profile,fields(),person.tag,403);
   });
   await test('changing to none preserves old children, consent, history and profile fields',async()=>{
    let person=await login(750003),before=plain(await stored(750003));person=await post(filter,{affiliation:'none'},person.tag);const after=plain(await stored(750003));
@@ -158,11 +182,11 @@ function request(body, tag, origin = base) { return new Request(base+'/api/teleg
   };
   let newSubject=750100;
   for(const language of ['ru','he','en'])for(const mode of ['missing','weak','replaced'])await test(`${language}/${mode}: bootstrap, technical resync, first giyur/male filter and questionnaire save advance to home`,async()=>{
-   transport=mode;const id=newSubject++;await login(id,language);
+   transport=mode;const id=newSubject++;await provisionContact(id,language);await login(id,language);
    const first=await client.miniAppRequest('profile');assert.equal(first.data.summary.nextStep,'filter');
-   const filtered=await client.miniAppRequest('filter',{body:{affiliation:'giyur',gender:'male'},tag:first.tag});
+   const filtered=await client.miniAppRequest('filter',{body:{affiliation:'giyur',gender:'male',giyurStage:'advanced'},tag:first.tag});
    assert.equal(filtered.data.summary.nextStep,'profile');assert.equal(filtered.data.languageCode,language);
-   assert.equal(filtered.data.permissions.canEditChildren,false);assert.ok(!Object.hasOwn(filtered.data.profile,'giyurStage'));
+   assert.equal(filtered.data.permissions.canEditChildren,false);assert.equal(filtered.data.profile.giyurStage,'advanced');
    const before=await stored(id);
    const synced=await bootstrap.POST(request({initData:initData(id,language,undefined,{first_name:'Technical metadata',username:'synthetic_resynced',photo_url:'https://example.invalid/photo'})}));
    assert.equal(synced.status,200);cookieJar.set(cookie,synced.cookies.get(cookie).value);
@@ -170,14 +194,14 @@ function request(body, tag, origin = base) { return new Request(base+'/api/teleg
    assert.equal((await pg.query('SELECT username FROM telegram_contacts WHERE user_id=$1',[before.id])).rows[0].username,'synthetic_resynced');
    const completed=await client.miniAppRequest('profile',{body:fields(),tag:filtered.tag});
    assert.equal(completed.data.summary.nextStep,'home');assert.equal(completed.data.profile.agreedToPrivacy,true);
-   const saved=await stored(id);assert.equal(saved.giyur_stage,null);assert.equal(saved.city_id,'8300');
+   const saved=await stored(id);assert.equal(saved.giyur_stage,'advanced');assert.equal(saved.city_id,'8300');
    assert.equal(source('lib/community/policy.ts').communityAccess((await db.select().from(schema.users).where(eq(schema.users.id,saved.id)))[0]).canRegisterSelf,true);
    assert.equal((await client.miniAppRequest('profile')).data.summary.nextStep,'home');
   });
   await test('another real filter request still conflicts with the loaded body version and preserves the winning answers',async()=>{
-   await login(750120);const loaded=await client.miniAppRequest('profile');
+   await provisionContact(750120);await login(750120);const loaded=await client.miniAppRequest('profile');
    await client.miniAppRequest('filter',{body:{affiliation:'maternal',gender:'female'},tag:loaded.tag});
-   await assert.rejects(()=>client.miniAppRequest('filter',{body:{affiliation:'giyur',gender:'male'},tag:loaded.tag}),error=>error.status===409&&error.code==='profile_changed');
+   await assert.rejects(()=>client.miniAppRequest('filter',{body:{affiliation:'giyur',gender:'male',giyurStage:'advanced'},tag:loaded.tag}),error=>error.status===409&&error.code==='profile_changed');
    assert.equal((await stored(750120)).affiliation,'maternal');
   });
   await test('website Clerk writer keeps revision checks and its update conflicts with an open Mini App questionnaire',async()=>{
@@ -203,11 +227,29 @@ function request(body, tag, origin = base) { return new Request(base+'/api/teleg
    return{response,data,tag:data.profileVersion};
   };
   await pg.exec("INSERT INTO events(id,title,status,is_free,description) VALUES('startup-event','Synthetic startup','planned',true,'DETAIL_ONLY_DESCRIPTION'),('startup-two','Synthetic second','planned',true,'DETAIL_ONLY_DESCRIPTION')");
-  await test('unified start creates a new real canonical identity/session and returns filter in one response',async()=>{
-   cookieJar.clear();queries.length=0;const first=await startAs(750200);measure('new-user-start');assert.equal(first.data.sessionCreated,true);
-   assert.equal(first.data.summary.nextStep,'filter');assert.match(first.tag,/^"[0-9a-f]{64}"$/);
+  await test('unified start defers new identity and session until a validated signed full submission',async()=>{
+   cookieJar.clear();queries.length=0;const first=await startAs(750200);measure('new-user-start');
+   assert.equal(first.data.sessionCreated,false);assert.equal(first.data.newUser,true);
+   assert.equal(first.response.cookies.get(cookie).value,'');assert.equal(await stored(750200),undefined);
+   assert.equal(queries.some(q=>/^insert |^update /i.test(q)),false);
+   assert.equal(first.data.summary.nextStep,'filter');assert.equal(first.tag,'');
    assert.equal(first.data.destination,'home');assert.equal(first.data.homeEvents.length,0);
    assert.equal(first.response.headers.get('cache-control'),'no-store');assert.equal(first.data.profile.gender,null);
+  });
+  await test('first registration requires proof, affiliation, full answers and consent; replay cannot create a second account',async()=>{
+   const id=750204,input={initData:initData(id),answers:{affiliation:'maternal',gender:'female'},profile:fields()};
+   await post(profile,{...input,answers:{affiliation:'none'}},undefined,403);
+   await post(profile,{...input,profile:fields({agreedToPrivacy:false})},undefined,400);
+   await post(profile,{...input,initData:input.initData.replace('Synthetic','Tampered')},undefined,401);
+   assert.equal(await stored(id),undefined);
+   const registration=await post(profile,input,undefined);
+   assert.equal(registration.data.summary.nextStep,'home');
+   assert.match(registration.data.profileVersion,/^"[0-9a-f]{64}"$/);
+   cookieJar.set(cookie,registration.response.cookies.get(cookie).value);
+   assert.equal((await read()).data.summary.nextStep,'home');
+   const before=plain(await stored(id));await post(profile,input,undefined,409);
+   assert.deepEqual(plain(await stored(id)),before);
+   assert.equal((await pg.query("SELECT count(*)::int n FROM user_identities WHERE provider_user_id='750204'")).rows[0].n,1);
   });
   await test('returning Home start resumes its subject, includes at most two compact events, and does not lock or write',async()=>{
    await login(750001);queries.length=0;const result=await startAs(750001);measure('returning-home-start');
@@ -243,11 +285,11 @@ function request(body, tag, origin = base) { return new Request(base+'/api/teleg
   });
   await test('ad launch and Kids destinations survive unified startup; launch preview stays bounded',async()=>{
    const ad=await startAs(750001,{event:'startup-event',section:'kids'});assert.equal(ad.data.destination,'events');
-   assert.equal(ad.data.launchEvent.id,'startup-event');assert.ok(ad.data.launchEvent.lead.length<=280);assert.ok(!Object.hasOwn(ad.data.launchEvent,'description'));assert.equal(ad.data.homeEvents.length,0);
+   assert.equal(ad.data.launchEvent.id,'startup-event');assert.ok(ad.data.launchEvent.lead.length<=280);assert.equal(ad.data.launchEvent.description,'DETAIL_ONLY_DESCRIPTION');for(const field of ['paymentUrl','family','registration','participants'])assert.ok(!Object.hasOwn(ad.data.launchEvent,field));assert.equal(ad.data.homeEvents.length,0);
    const kids=await startAs(750001,{section:'kids'});assert.equal(kids.data.destination,'kids');assert.equal(kids.data.launchEvent,null);
   });
   await test('cookie from another account is replaced only after fresh signed subject validation; no family data leaks',async()=>{
-   const next=await startAs(750200);assert.equal(next.data.sessionCreated,true);assert.equal(next.data.summary.nextStep,'filter');
+   await provisionContact(750200);const next=await startAs(750200);assert.equal(next.data.sessionCreated,true);assert.equal(next.data.summary.nextStep,'filter');
    assert.deepEqual(next.data.profile.childrenData,[]);assert.notEqual(next.tag,source('lib/telegram/miniapp-profile.ts').miniAppProfileTag((await db.select().from(schema.users).where(eq(schema.users.id,(await stored(750001)).id)))[0]));
    const row=await stored(750200);assert.ok(row.filter_version<source('lib/community/policy.ts').FILTER_VERSION);
   });
@@ -266,7 +308,7 @@ function request(body, tag, origin = base) { return new Request(base+'/api/teleg
    await startAs(750200,{},401);assert.deepEqual((await pg.query('SELECT count(*)::int AS n FROM telegram_miniapp_sessions')).rows,count);
   });
   for(const disable of ['identity','user'])await test('disabled '+disable+' is rejected on both resume and fresh bootstrap',async()=>{
-   const id=disable==='identity'?750201:750202;cookieJar.clear();await startAs(id);
+   const id=disable==='identity'?750201:750202;await provisionContact(id);cookieJar.clear();await startAs(id);
    await pg.exec(disable==='identity'?"UPDATE user_identities SET disabled_at=now() WHERE provider_user_id='750201'":"UPDATE users SET identity_disabled_at=now() WHERE id=(SELECT user_id FROM user_identities WHERE provider_user_id='750202')");
    await startAs(id,{},401);cookieJar.clear();await startAs(id,{},403);
   });
@@ -277,11 +319,11 @@ function request(body, tag, origin = base) { return new Request(base+'/api/teleg
    cookieJar.clear();await startAs(750001,{},400,'user=untrusted');
   });
   await test('unified startup snapshot retains optimistic locking against a real competing edit',async()=>{
-   cookieJar.clear();let loaded=await startAs(750203);
-   loaded=await post(filter,{affiliation:'giyur',gender:'male'},loaded.tag);
+   cookieJar.clear();await provisionContact(750203);let loaded=await startAs(750203);
+   loaded=await post(filter,{affiliation:'giyur',gender:'male',giyurStage:'advanced'},loaded.tag);
    const snapshot=await startAs(750203);await post(profile,fields({firstName:'Winner'}),snapshot.tag);
    await post(profile,fields({firstName:'Stale'}),snapshot.tag,409);assert.equal((await stored(750203)).first_name,'Winner');
-   assert.equal((await startAs(750203)).data.summary.nextStep,'home');assert.equal((await stored(750203)).giyur_stage,null);
+   assert.equal((await startAs(750203)).data.summary.nextStep,'home');assert.equal((await stored(750203)).giyur_stage,'advanced');
   });
  }finally{await pg.close();}
  fs.mkdirSync(output,{recursive:true});fs.writeFileSync(path.join(output,'miniapp-query-counts.json'),JSON.stringify({environment:'isolated PGlite, production route/services with one shared Drizzle logger, short IDs; counts exclude SQL BEGIN/COMMIT',measurements:queryMeasurements},null,2)+'\n');fs.writeFileSync(path.join(output,'miniapp-ui-server-results.json'),JSON.stringify({environment:'production API/services + synthetic Telegram HMAC + native migrations + isolated PGlite',remoteDatabaseTouched:false,checks},null,2)+'\n');console.log(`${checks.length}/${checks.length} Mini App UI server checks passed`);

@@ -1,6 +1,6 @@
 /* Real local UI/API/SQL; payment links are intercepted, never paid or opened externally. */
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
-const { chromium } = require('/tmp/menora-browser-runtime/node_modules/playwright');
+const { chromium } = require('playwright');
 const { installSdk, openEventRegistration } = require('./miniapp-ui-sdk.cjs');
 const base = 'http://127.0.0.1:3342', out = process.env.COMMUNITY_TEST_OUTPUT || '/tmp/menora-kids-entry-evidence/payment-browser';
 const checks = [], errors = []; let browser, id = 788500;

@@ -38,7 +38,7 @@ export async function getDashboardStats() {
       chartData: activityData,
     };
   } catch (error) {
-    console.error("Ошибка при загрузке статистики:", error);
+    console.error("Ошибка при загрузке статистики");
     return { users: 0, news: 0, events: 0, chartData: [] };
   }
 }

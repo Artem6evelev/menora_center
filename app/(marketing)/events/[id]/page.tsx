@@ -1,9 +1,8 @@
 import { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { auth } from "@clerk/nextjs/server";
+import { canEnterDashboard } from "@/lib/community/questionnaire";
 import { getEventById } from "@/actions/event";
 import SingleEventClient from "@/components/events/single-event-client";
-import AccessScreen from "@/components/community/access-screen";
 import { currentCommunityUser } from "@/lib/community/server";
 import { communityAccess } from "@/lib/community/policy";
 import { canRegisterEvent } from "@/lib/events/eligibility";
@@ -18,9 +17,10 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function SingleEventPage({ params }: Props) {
   const { id } = await params;
   const [eventData, profile] = await Promise.all([getEventById(id), currentCommunityUser()]);
-  const access = communityAccess(profile);
+  const ready = canEnterDashboard(profile);
+  const access = communityAccess(ready ? profile : null);
   if (!eventData) notFound();
   return <SingleEventClient key={profile?.id ?? "public"} eventData={eventData} userId={profile?.id ?? null}
-    canRegisterChildren={access.canRegisterChildren} canRegisterSelf={canRegisterEvent(eventData, profile)}
-    canClarifyChildren={profile?.affiliation === "giyur" && profile?.gender === "female" && !access.canManageChildren} />;
+    canRegisterChildren={access.canRegisterChildren} canRegisterSelf={ready && canRegisterEvent(eventData, profile)}
+    canClarifyChildren={ready && profile?.affiliation === "giyur" && profile?.gender === "female" && !access.canManageChildren} />;
 }

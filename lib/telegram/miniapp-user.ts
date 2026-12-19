@@ -8,6 +8,7 @@ import {
   userIdentities,
   users,
 } from "@/lib/db/schema";
+import { questionnaireStatus } from "@/lib/community/questionnaire";
 import { hasFilterProfile } from "@/lib/community/policy";
 import { TELEGRAM_PROVIDER_INSTANCE } from "./miniapp-config";
 import { MiniAppAuthError } from "./miniapp-errors";
@@ -65,6 +66,7 @@ async function bootstrap(
   data: TelegramIdentityData,
   source = "telegram_miniapp",
   subscribeUnknown = false,
+  mode: "existing" | "register" | "resolve" = "resolve",
 ): Promise<MiniAppPrincipal> {
   const tg = data.user;
   // Serialize our writers for one verified subject; the unique index also covers other writers.
@@ -108,6 +110,9 @@ async function bootstrap(
       throw conflict();
     owner = legacy[0]?.id;
   }
+  // A launch can resolve an existing identity, but cannot provision a new person.
+  if (!owner && mode === "existing") throw new MiniAppAuthError(403, "registration_required");
+  if (owner && mode === "register") throw new MiniAppAuthError(409, "profile_changed");
   let user: MiniAppUser;
   if (owner) {
     const [existing] = await tx
@@ -228,12 +233,13 @@ async function bootstrap(
 export async function withTelegramMiniAppUser<T>(
   data: ValidatedTelegramInitData,
   finish: (tx: LockedTransaction, principal: MiniAppPrincipal) => Promise<T>,
+  mode: "existing" | "register" | "resolve" = "resolve",
 ): Promise<T> {
   assertValidatedTelegramInitData(data);
   for (let attempt = 0; ; attempt++) {
     try {
       return await db.transaction(async (tx) =>
-        finish(tx, await bootstrap(tx, data)),
+        finish(tx, await bootstrap(tx, data, "telegram_miniapp", false, mode)),
       );
     } catch (error) {
       if (attempt >= 2 || !retryable(error)) throw error;
@@ -271,18 +277,22 @@ export const bootstrapTelegramMiniAppUser = (data: ValidatedTelegramInitData) =>
   withTelegramMiniAppUser(data, async (_tx, principal) => principal.user);
 
 export function miniAppProfile(user: MiniAppUser) {
-  const filterCompleted = hasFilterProfile(user);
-  const nextStep = !filterCompleted
-    ? "filter"
-    : user.affiliation === "none"
-      ? "resources"
-      : !user.isProfileComplete
-        ? "profile"
-        : "home";
+  const {questionnaireStatus: _status, ...minimal} = miniAppQuestionnaire(user);
+  return minimal;
+}
+
+export function miniAppQuestionnaire(user: MiniAppUser) {
+  const filterCompleted = hasFilterProfile(user) &&
+    (user.affiliation !== "giyur" || !!user.giyurStage);
+  const status = questionnaireStatus(user);
+  const completed = status === "passed";
+  const nextStep = user.affiliation === "none" ? "resources"
+    : !filterCompleted ? "filter" : !completed ? "profile" : "home";
   return {
     firstName: user.firstName,
+    questionnaireStatus: status,
     filterCompleted,
-    profileComplete: user.isProfileComplete,
+    profileComplete: completed && user.isProfileComplete,
     affiliation: filterCompleted ? user.affiliation : null,
     nextStep,
   };

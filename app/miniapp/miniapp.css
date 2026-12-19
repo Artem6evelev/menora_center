@@ -531,3 +531,6 @@ body:has(.miniapp) {
 .miniapp-kids-program > .miniapp-primary { margin-block-start: auto; }
 .miniapp-kids-dialog { max-block-size: calc(100dvh - 64px); overflow-y: auto; }
 @media (min-width: 600px) { .miniapp-kids-programs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Keep the mandatory choices visible even on a short Telegram viewport. */
+.miniapp:has(#questionnaire-title) .miniapp-form-actions { position: static; }

@@ -1,6 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import {
@@ -10,7 +10,8 @@ import {
   telegramBroadcasts as broadcasts,
   telegramBroadcastDeliveries as deliveries,
 } from "@/lib/db/schema";
-import { hasFilterProfile, isStaff } from "@/lib/community/policy";
+import { deliverVideo } from "./video-notifications";
+import { isStaff } from "@/lib/community/policy";
 import { isPublicEvent } from "@/lib/events/eligibility";
 import {
   BROADCAST_CAPTION_LIMIT,
@@ -101,7 +102,7 @@ export async function enqueueBroadcast(
       .from(users)
       .where(eq(users.id, actorId))
       .for("update");
-  if (!isStaff(actor) || !hasFilterProfile(actor))
+  if (!isStaff(actor))
     throw new CommunityError("Недостаточно прав");
   const { requestKey, ...content } = parsed;
   const body = content;
@@ -147,23 +148,54 @@ export async function enqueueBroadcast(
       );
   return { id, count: recipients.length, duplicate: false };
 }
-async function claim(broadcastId?: string) {
+type Scope = { kind: "videos" } | { kind: "manual"; id: string };
+
+export const videoWorkerHost = "www.menorah-rishon.com";
+
+function videoStart() {
+  const from = process.env.TELEGRAM_VIDEO_START_AT;
+  if (!from || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(from)) return null;
+  const date = new Date(from);
+  return Number.isFinite(date.getTime()) && date.toISOString() === from ? from : null;
+}
+
+export function videoWorkerEnabled() {
+  return process.env.TELEGRAM_VIDEO_WORKER_MODE === "cron" &&
+    videoStart() !== null &&
+    !!process.env.VERCEL_PROJECT_ID &&
+    process.env.VERCEL_PROJECT_ID === process.env.MENORAH_PRIMARY_PROJECT_ID &&
+    process.env.VERCEL === "1" &&
+    process.env.VERCEL_ENV === "production" &&
+    process.env.VERCEL_PROJECT_PRODUCTION_URL === videoWorkerHost;
+}
+
+// A malformed or partially migrated campaign must never become a plain message.
+function campaignWhere(scope: Scope) {
+  return scope.kind === "videos"
+    ? sql`b.video_id is not null and b.audience->>'kind' = 'video_opt_in' and b.created_at >= ${videoStart()}::timestamptz`
+    : sql`b.id=${scope.id} and b.video_id is null and b.audience->>'kind' is distinct from 'video_opt_in'`;
+}
+
+async function claim(scope: Scope) {
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(72834021)`);
     const now = new Date();
+    const cutoff = new Date(now.getTime() - 120000);
+    const eligibleCampaign = sql`${deliveries.broadcastId} in (select b.id from telegram_broadcasts b where ${campaignWhere(scope)})`;
     await tx
       .update(deliveries)
       .set({ status: "unknown", errorClass: "interrupted" })
       .where(
         and(
           eq(deliveries.status, "sending"),
-          lte(deliveries.claimedAt, new Date(now.getTime() - 120000)),
+          eligibleCampaign,
+          or(isNull(deliveries.claimedAt), lte(deliveries.claimedAt, cutoff)),
         ),
       );
     const [active] = await tx
       .select({ id: deliveries.id })
       .from(deliveries)
-      .where(eq(deliveries.status, "sending"))
+      .where(and(eq(deliveries.status, "sending"), gt(deliveries.claimedAt, cutoff)))
       .limit(1);
     if (active) return null;
     const [recent] = await tx
@@ -178,7 +210,7 @@ async function claim(broadcastId?: string) {
       .where(
         and(
           eq(deliveries.status, "queued"),
-          broadcastId ? eq(deliveries.broadcastId, broadcastId) : undefined,
+          eligibleCampaign,
           lte(deliveries.nextAttemptAt, now),
         ),
       )
@@ -186,6 +218,14 @@ async function claim(broadcastId?: string) {
       .limit(1)
       .for("update");
     if (!row) return null;
+    // A manually re-queued terminal row is never a new delivery.
+    if (row.attempts >= 5 || row.deliveredAt || ["unknown", "interrupted"].includes(row.errorClass ?? "")) {
+      await tx.update(deliveries).set({
+        status: row.deliveredAt ? "delivered" :
+          ["unknown", "interrupted"].includes(row.errorClass ?? "") ? "unknown" : "failed",
+      }).where(eq(deliveries.id, row.id));
+      return { skipped: true as const };
+    }
     const [contact] = await tx
       .select()
       .from(telegramContacts)
@@ -203,7 +243,10 @@ async function claim(broadcastId?: string) {
       !!user &&
       !user.identityDisabledAt &&
       telegramDeliveryAvailable(contact) &&
-      broadcast?.status === "queued";
+      broadcast?.status === "queued" &&
+      (scope.kind === "videos"
+        ? !!broadcast.videoId && (broadcast.audience as { kind?: string })?.kind === "video_opt_in"
+        : !broadcast.videoId && (broadcast.audience as { kind?: string })?.kind !== "video_opt_in");
     let eventId: string | null = null;
     if (permitted && broadcast.eventId) {
       const [event] = await tx
@@ -228,18 +271,26 @@ async function claim(broadcastId?: string) {
   });
 }
 /** At most one in-flight message globally. An uncertain send is never automatically retried. */
-export async function drainBroadcasts(broadcastId?: string) {
-  if (broadcastId) z.string().uuid().parse(broadcastId);
+export async function drainBroadcasts(scope: Scope) {
+  if (scope?.kind === "manual") z.string().uuid().parse(scope.id);
+  else if (scope?.kind !== "videos" || !videoWorkerEnabled())
+    throw new CommunityError("Автоматическая отправка уроков отключена");
   const counts = { processed: 0, delivered: 0, failed: 0 };
   if (!process.env.TELEGRAM_BOT_TOKEN)
     throw new CommunityError("Telegram не настроен");
-  const deadline = Date.now() + 24000;
+  const deadline = Date.now() + 18000;
   for (let i = 0; i < 5 && Date.now() < deadline; i++) {
-    const claimed = await claim(broadcastId);
+    const claimed = await claim(scope);
     if (!claimed) break;
     counts.processed++;
     if (claimed.skipped) continue;
     const { row, contact, broadcast, eventId } = claimed;
+    // A late response may never requeue a claim already quarantined as unknown.
+    const owned = and(
+      eq(deliveries.id, row.id),
+      eq(deliveries.status, "sending"),
+      eq(deliveries.attempts, row.attempts + 1),
+    );
     try {
       // Recheck transport availability immediately before outbound HTTP, after durable claim.
       const [fresh] = await db
@@ -253,9 +304,20 @@ export async function drainBroadcasts(broadcastId?: string) {
         await db
           .update(deliveries)
           .set({ status: "skipped", errorClass: "not_eligible" })
-          .where(eq(deliveries.id, row.id));
+          .where(owned);
+        await new Promise(resolve=>setTimeout(resolve,85));
         continue;
       }
+      // A video campaign can never fall back to a plain marketing send.
+      if (!broadcast.videoId && (broadcast.audience as {kind?:string} | null)?.kind === "video_opt_in")
+        throw new TelegramApiError("permanent");
+      if (broadcast.videoId) {
+        if (!await deliverVideo(broadcast.videoId,contact.id,contact.telegramChatId)) {
+          await db.update(deliveries).set({status:"skipped",errorClass:"not_eligible"}).where(owned);
+          await new Promise(resolve=>setTimeout(resolve,85));
+          continue;
+        }
+      } else {
       const url = new URL(telegramAppUrl());
       if (eventId) url.searchParams.set("event", eventId);
       if (
@@ -287,6 +349,7 @@ export async function drainBroadcasts(broadcastId?: string) {
             }
           : {}),
       });
+      }
       await db.transaction(async (tx) => {
         await tx
           .update(deliveries)
@@ -295,7 +358,7 @@ export async function drainBroadcasts(broadcastId?: string) {
             deliveredAt: new Date(),
             errorClass: null,
           })
-          .where(eq(deliveries.id, row.id));
+          .where(owned);
         await tx
           .update(telegramContacts)
           .set({ lastDeliveryAt: new Date(), lastDeliveryErrorCode: null })
@@ -308,6 +371,7 @@ export async function drainBroadcasts(broadcastId?: string) {
             ? error
             : new TelegramApiError("unknown"),
         attempt = row.attempts + 1;
+      telegramLog("worker",{class:failure.kind,failed:1});
       const retry =
         ["rate_limit", "temporary"].includes(failure.kind) && attempt < 5;
       const wait =
@@ -326,7 +390,7 @@ export async function drainBroadcasts(broadcastId?: string) {
             errorClass: failure.kind,
             nextAttemptAt: new Date(Date.now() + wait * 1000),
           })
-          .where(eq(deliveries.id, row.id));
+          .where(owned);
         if (failure.kind === "rate_limit")
           await tx
             .update(deliveries)
@@ -345,6 +409,7 @@ export async function drainBroadcasts(broadcastId?: string) {
             .update(telegramContacts)
             .set({
               marketingStatus: "blocked",
+              videoNotifications: false,
               blockedAt: new Date(),
               lastDeliveryErrorCode: "blocked",
             })
@@ -356,7 +421,7 @@ export async function drainBroadcasts(broadcastId?: string) {
     await new Promise((resolve) => setTimeout(resolve, 85));
   }
   await db.execute(
-    sql`update telegram_broadcasts b set status='completed' where b.status='queued' and ${broadcastId ? sql`b.id=${broadcastId}` : sql`true`} and not exists(select 1 from telegram_broadcast_deliveries d where d.broadcast_id=b.id and d.status in ('queued','sending'))`,
+    sql`update telegram_broadcasts b set status='completed' where b.status='queued' and ${campaignWhere(scope)} and not exists(select 1 from telegram_broadcast_deliveries d where d.broadcast_id=b.id and d.status in ('queued','sending'))`,
   );
   telegramLog("worker", counts);
   return counts;
@@ -365,8 +430,9 @@ export async function drainBroadcasts(broadcastId?: string) {
 const broadcastReference = sql`${sql.identifier("telegram_broadcasts")}.${sql.identifier("id")}`;
 const deliveryCount = (status: string) =>
   sql<number>`(select count(*)::integer from telegram_broadcast_deliveries d where d.broadcast_id=${broadcastReference} and d.status=${status})`;
-const progressFields = {
+export const progressFields = {
   id: broadcasts.id,
+  isVideo: sql<boolean>`(${broadcasts.videoId} is not null or coalesce(${broadcasts.audience}->>'kind'='video_opt_in', false))`,
   status: broadcasts.status,
   count: broadcasts.recipientCount,
   createdAt: broadcasts.createdAt,

@@ -1,4 +1,5 @@
 "use server";
+import { canEnterDashboard } from "@/lib/community/questionnaire";
 import { CommunityError, communityErrorMessage } from "@/lib/community/errors";
 
 import { db } from "@/lib/db";
@@ -394,7 +395,7 @@ export async function registerForEvent(
     await requireCommunityUser(userId);
     const result = await db.transaction(async tx => {
       const [profile] = await tx.select().from(users).where(eq(users.id, userId)).for("update");
-      if (!profile) throw new CommunityError("Заполните анкету общины");
+      if (!profile || !canEnterDashboard(profile)) throw new CommunityError("Заполните анкету общины");
       const [event] = await tx.select().from(events).where(eq(events.id, eventId)).for("update");
       if (!event) throw new CommunityError("Событие не найдено");
       // Fresh admission and ownership checks happen before payment/deduplication or family writes.

@@ -7,7 +7,7 @@ module.exports = async ({ test, source, db, pg, login, get, post, setActor }) =>
   const route = source('app/api/telegram/miniapp/events/route.ts');
   const owner = await login(897100);
   const admin = 'delete-fixture-admin';
-  await pg.query("update users set is_profile_complete=true,filter_version=2,filter_completed_at=now(),affiliation='maternal',gender='female',agreed_to_privacy=true where id=$1", [owner.id]);
+  await pg.query("update users set is_profile_complete=true,filter_version=2,filter_completed_at=now(),affiliation='maternal',gender='female',first_name='Test',last_name='User',phone='+972500000000',marital_status='single',city='City',date_of_birth='1990-01-01',agreed_to_privacy=true where id=$1", [owner.id]);
   await pg.query("insert into users(id,first_name,role,affiliation,gender,is_profile_complete,filter_version,filter_completed_at) values($1,'Delete fixture admin','admin','maternal','female',true,2,now())", [admin]);
   let sequence = 0;
   let removed;
@@ -101,15 +101,16 @@ module.exports = async ({ test, source, db, pg, login, get, post, setActor }) =>
     for (const actor of [null, owner.id]) assert.equal((await remove(fixture.registrationId, actor)).success, false);
     assert.deepEqual(await rows(fixture.registrationId), before);
   });
-  await test('disabled staff and staff without the current filter cannot delete registrations', async () => {
+  await test('disabled staff cannot delete registrations, active admin access is independent of the questionnaire', async () => {
     const fixture = await registration(), before = await rows(fixture.registrationId);
     try {
       await pg.query('update users set identity_disabled_at=now() where id=$1', [admin]);
       assert.equal((await remove(fixture.registrationId)).success, false);
+      assert.deepEqual(await rows(fixture.registrationId), before);
       await pg.query('update users set identity_disabled_at=null,filter_version=1 where id=$1', [admin]);
-      assert.equal((await remove(fixture.registrationId)).success, false);
+      assert.equal((await remove(fixture.registrationId)).success, true);
     } finally { await pg.query('update users set identity_disabled_at=null,filter_version=2 where id=$1', [admin]); }
-    assert.deepEqual(await rows(fixture.registrationId), before);
+    assert.deepEqual(await rows(fixture.registrationId), { participants: [], attempts: [] });
   });
   await test('superadmin uses the same source-independent deletion action', async () => {
     const fixture = await registration();

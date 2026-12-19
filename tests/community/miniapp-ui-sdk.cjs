@@ -20,7 +20,8 @@ async function installSdk(context,{id,language='ru',version='9.0',platform='ios'
 }
 async function openEventRegistration(page) {
  await page.locator('[data-event-detail]').waitFor();
- await page.locator('a[href="#miniapp-participants"]').click();
+ const action=page.locator('[data-event-detail] [data-event-access="idle"]');
+ await action.getByRole('button',{name:'Хочу прийти',exact:true}).click();
  await page.locator('#miniapp-participants').waitFor();
 }
 module.exports={signedInitData,installSdk,openEventRegistration};

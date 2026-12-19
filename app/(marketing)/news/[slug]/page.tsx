@@ -1,3 +1,4 @@
+import NextImage from "next/image";
 import { Metadata } from "next";
 import { getNewsBySlug } from "@/actions/news";
 import { notFound } from "next/navigation";
@@ -48,6 +49,7 @@ export default async function NewsArticlePage(props: {
   let currentUser = null;
   if (userId) {
     currentUser = await db.query.users.findFirst({
+      columns: { id: true, firstName: true, lastName: true, imageUrl: true, role: true },
       where: eq(users.id, userId),
     });
   }
@@ -103,7 +105,7 @@ export default async function NewsArticlePage(props: {
                 >
                   <div className="w-12 h-12 rounded-full overflow-hidden bg-neutral-200 dark:bg-neutral-800 shrink-0">
                     {article.author.imageUrl ? (
-                      <img
+                      <NextImage unoptimized width={64} height={64}
                         src={article.author.imageUrl}
                         alt="Автор"
                         className="w-full h-full object-cover"
@@ -125,7 +127,7 @@ export default async function NewsArticlePage(props: {
                 <div className="inline-flex items-center gap-4 p-2 pr-6 bg-neutral-50 dark:bg-neutral-900/50 rounded-full border border-neutral-200 dark:border-neutral-800">
                   <div className="w-12 h-12 rounded-full overflow-hidden bg-neutral-200 dark:bg-neutral-800 shrink-0">
                     {article.author.imageUrl ? (
-                      <img
+                      <NextImage unoptimized width={64} height={64}
                         src={article.author.imageUrl}
                         alt="Автор"
                         className="w-full h-full object-cover"
@@ -150,7 +152,7 @@ export default async function NewsArticlePage(props: {
 
         {article.imageUrl && (
           <div className="w-full aspect-video rounded-[24px] md:rounded-[48px] overflow-hidden mb-16 shadow-2xl border border-neutral-100 dark:border-neutral-800">
-            <img
+            <NextImage unoptimized loading="eager" width={960} height={540}
               src={article.imageUrl}
               alt={article.title}
               className="w-full h-full object-cover transition-transform duration-700 hover:scale-105"

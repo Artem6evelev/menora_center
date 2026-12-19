@@ -1,7 +1,11 @@
 import type { Config } from "tailwindcss";
+import { createRequire } from "node:module";
+
+// Node 24 can load this TypeScript configuration as an ES module.
+const loadPlugin = createRequire(process.cwd() + "/package.json");
 const {
   default: flattenColorPalette,
-} = require("tailwindcss/lib/util/flattenColorPalette");
+} = loadPlugin("tailwindcss/lib/util/flattenColorPalette");
 
 const config: Config = {
   content: [
@@ -64,7 +68,7 @@ const config: Config = {
       },
     },
   },
-  plugins: [addVariablesForColors, require("@tailwindcss/typography")],
+  plugins: [addVariablesForColors, loadPlugin("@tailwindcss/typography")],
 };
 
 function addVariablesForColors({ addBase, theme }: any) {

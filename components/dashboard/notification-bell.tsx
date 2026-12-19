@@ -9,19 +9,23 @@ import {
   deleteNotification,
 } from "@/actions/notification";
 import { useRouter } from "next/navigation";
-import { supabase } from "@/supabase/client";
+type Notice = Awaited<ReturnType<typeof getUserNotifications>>[number];
 import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
 
 export default function NotificationBell({ userId }: { userId: string }) {
-  const [notifications, setNotifications] = useState<any[]>([]);
+  const [notifications, setNotifications] = useState<Notice[]>([]);
   const [isOpen, setIsOpen] = useState(false);
   const router = useRouter();
   const dropdownRef = useRef<HTMLDivElement>(null);
 
+  const refresh = useRef<() => void>(() => {});
   useEffect(() => {
     let active = true;
+    let inFlight = false;
     const fetchNotifs = async () => {
+      if (inFlight || document.visibilityState !== "visible") return;
+      inFlight = true;
       try {
         const data = await getUserNotifications(userId);
         if (active) setNotifications(data);
@@ -29,29 +33,22 @@ export default function NotificationBell({ userId }: { userId: string }) {
         // A late request may lose authorization during sign-out/account switch.
         // Clear stale data and keep the rejected action out of the page error boundary.
         if (active) setNotifications([]);
+      } finally {
+        inFlight = false;
       }
     };
     setNotifications([]);
     fetchNotifs();
 
-    const channel = supabase
-      .channel("realtime-notifications")
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "notifications",
-        },
-        () => {
-          fetchNotifs();
-        },
-      )
-      .subscribe();
-
+    refresh.current = fetchNotifs;
+    const timer = window.setInterval(fetchNotifs, 120_000);
+    window.addEventListener("focus", fetchNotifs);
+    document.addEventListener("visibilitychange", fetchNotifs);
     return () => {
       active = false;
-      supabase.removeChannel(channel);
+      window.clearInterval(timer);
+      window.removeEventListener("focus", fetchNotifs);
+      document.removeEventListener("visibilitychange", fetchNotifs);
     };
   }, [userId]);
 
@@ -77,11 +74,13 @@ export default function NotificationBell({ userId }: { userId: string }) {
 
     if (newIsOpen && unreadCount > 0) {
       setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
-      await markAllAsRead(userId);
-    }
+      try { await markAllAsRead(userId); }
+      catch { setNotifications([]); }
+      finally { refresh.current(); }
+    } else if (newIsOpen) refresh.current();
   };
 
-  const handleClick = async (n: any) => {
+  const handleClick = async (n: Notice) => {
     if (!n.isRead) await markAsRead(n.id);
     setIsOpen(false);
     if (n.link) router.push(n.link);

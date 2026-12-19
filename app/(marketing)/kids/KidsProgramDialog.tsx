@@ -19,7 +19,7 @@ export default function KidsProgramDialog({
   program: ProgramCard;
   close: () => void;
 }) {
-  const { isSignedIn, isLoaded } = useAuth();
+  const { isSignedIn, isLoaded, userId } = useAuth();
   const c = childhood("ru"),
     weekly = program.title === childhoodTitle;
   const [form, setForm] = useState(weekly);
@@ -158,7 +158,7 @@ export default function KidsProgramDialog({
                             ? "/dashboard/kids"
                             : "/register?returnTo=%2Fdashboard%2Fkids"
                         }
-                        onClick={() => rememberProgram(program.title, "ru")}
+                        onClick={() => rememberProgram(program.title, "ru", userId)}
                         className="block rounded-2xl bg-[#FFB800] p-4 text-center font-bold text-black hover:bg-amber-400"
                       >
                         {isSignedIn

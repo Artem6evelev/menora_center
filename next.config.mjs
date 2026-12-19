@@ -6,8 +6,9 @@ import remarkGfm from "remark-gfm";
 const nextConfig = {
   images: {
     // Переносим remotePatterns ВНУТРЬ объекта images
-    domains: ["i.pravatar.cc", "images.unsplash.com"],
+
     remotePatterns: [
+      { protocol: "https", hostname: "i.pravatar.cc" },
       {
         protocol: "https",
         hostname: "img.youtube.com", // <-- ВОТ ЭТА СТРОКА РЕШАЕТ ПРОБЛЕМУ

@@ -1,5 +1,6 @@
 "use client";
 
+import NextImage from "next/image";
 import { useEffect, useState } from "react";
 import { useServiceRegistrationStore } from "@/store/useServiceRegistration";
 import { registerForService } from "@/actions/service";
@@ -239,7 +240,7 @@ export default function MyServicesClient({
 
               <div className="flex flex-col gap-4 mb-4 relative z-10">
                 <div className="w-full h-40 rounded-2xl overflow-hidden relative shrink-0">
-                  <img
+                  <NextImage unoptimized width={960} height={540}
                     src={item.service.imageUrl || "/default-service.png"}
                     alt="Cover"
                     className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"

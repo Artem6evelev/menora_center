@@ -9,6 +9,8 @@ export const Footer = () => {
   const links = [
     { name: "О нас (Команда)", href: "/about" },
     { name: "Мероприятия", href: "/events" },
+    { name: "Все уроки", href: "/lessons" },
+    { name: "Наши лекторы", href: "/authors" },
     { name: "Зманим", href: "/zmanim" },
     { name: "Новости общины", href: "/news" },
     { name: "Услуги центра", href: "/services" },
@@ -22,9 +24,9 @@ export const Footer = () => {
   ];
 
   const socials = [
-    { name: "Telegram-канал", href: "#" },
+    { name: "Telegram-канал", href: "https://t.me/menorah_rishon" },
     { name: "WhatsApp", href: communityContact.url },
-    { name: "YouTube", href: "#" },
+    { name: "YouTube", href: "https://www.youtube.com/@MenorahCenterRishon" },
   ];
 
   return (
@@ -100,13 +102,15 @@ export const Footer = () => {
               Мы в соцсетях
             </span>
             {socials.map((link) => (
-              <Link
+              <a
+                target="_blank"
+                rel="noopener noreferrer"
                 key={link.name}
                 href={link.href}
                 className="transition-colors text-neutral-500 dark:text-neutral-400 hover:text-[#FFB800] dark:hover:text-[#FFB800] text-sm font-medium"
               >
                 {link.name}
-              </Link>
+              </a>
             ))}
           </div>
         </div>

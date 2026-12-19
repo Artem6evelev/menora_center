@@ -1,5 +1,6 @@
 "use client";
 
+import NextImage from "next/image";
 import { useState, useEffect, useRef } from "react";
 import {
   getEventParticipantsList,
@@ -590,7 +591,7 @@ export default function ApplicationsClient({ events }: { events: ApplicationEven
                             <div className="flex items-start gap-4">
                               <div className="w-10 h-10 mt-1 rounded-full bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center shrink-0 border border-neutral-200 dark:border-neutral-700 overflow-hidden">
                                 {row.user?.imageUrl ? (
-                                  <img
+                                  <NextImage unoptimized width={64} height={64}
                                     src={row.user.imageUrl}
                                     alt=""
                                     className="w-full h-full object-cover"

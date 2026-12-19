@@ -1,5 +1,6 @@
 "use client";
 
+import NextImage from "next/image";
 import Link from "next/link";
 import { Calendar, ArrowRight } from "lucide-react";
 import dayjs from "dayjs";
@@ -9,14 +10,14 @@ dayjs.locale("ru");
 
 export default function PublicEventCard({ item }: { item: any }) {
   const { event } = item;
-  const eventImageUrl = event.imageUrl || "/default-event-poster.png";
+  const eventImageUrl = event.imageUrl || "/landing/landing-event.webp";
 
   return (
     <Link
       href={`/events/${event.id}`}
       className="group relative rounded-[32px] overflow-hidden aspect-[3/4] bg-neutral-100 shadow-sm transition-all duration-500 hover:shadow-2xl cursor-pointer block"
     >
-      <img
+      <NextImage unoptimized width={960} height={540}
         src={eventImageUrl}
         alt={event.title}
         className="absolute inset-0 w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"

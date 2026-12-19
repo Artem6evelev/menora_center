@@ -145,6 +145,7 @@ export const telegramContacts = pgTable(
     photoUrl: text("photo_url"),
     allowsWriteToPm: boolean("allows_write_to_pm").default(false).notNull(),
     isPrimary: boolean("is_primary").default(true).notNull(),
+    videoNotifications: boolean("video_notifications").default(false).notNull(),
     marketingStatus: text("marketing_status").default("unknown").notNull(),
     marketingOptInAt: timestamp("marketing_opt_in_at", { withTimezone: true }),
     unsubscribedAt: timestamp("unsubscribed_at", { withTimezone: true }),
@@ -214,12 +215,13 @@ export const userIdentityMergeLog = pgTable("user_identity_merge_log", {
 export const authorProfiles = pgTable("author_profiles", {
   id: uuid("id").defaultRandom().primaryKey(),
   userId: text("user_id")
-    .references(() => users.id, { onDelete: "cascade" })
-    .notNull()
+    .references(() => users.id, { onDelete: "restrict" })
     .unique(),
 
   slug: text("slug").notNull().unique(),
 
+  displayName: text("display_name"),
+  photoUrl: text("photo_url"),
   shortBio: text("short_bio"),
   donationLink: text("donation_link"),
 
@@ -476,7 +478,15 @@ export const newsComments = pgTable("news_comments", {
 // ==========================================
 // 6. КОНТЕНТ: ВИДЕОУРОКИ
 // ==========================================
+export const authorSlugAliases = pgTable("author_slug_aliases", {
+  slug: text("slug").primaryKey(),
+  profileId: uuid("profile_id").notNull().references(() => authorProfiles.id, { onDelete: "cascade" }),
+}, (table) => [index("author_slug_aliases_profile_idx").on(table.profileId)]).enableRLS();
+
 export const videos = pgTable("videos", {
+  authorProfileId: uuid("author_profile_id").references(() => authorProfiles.id, { onDelete: "restrict" }),
+  youtubeId: text("youtube_id").unique("videos_youtube_id_key"),
+  firstPublishedAt: timestamp("first_published_at", { withTimezone: true }),
   id: uuid("id").defaultRandom().primaryKey(),
   title: text("title").notNull(),
   description: text("description"),
@@ -490,16 +500,19 @@ export const videos = pgTable("videos", {
   rejectionReason: text("rejection_reason"),
 
   authorId: text("author_id").references(() => users.id, {
-    onDelete: "set null",
+    onDelete: "restrict",
   }),
 
   views: integer("views").default(0),
-  isPublished: boolean("is_published").default(true),
+  isPublished: boolean("is_published").default(false),
 
   category: varchar("category", { length: 255 }),
 
   createdAt: timestamp("created_at").defaultNow().notNull(),
-}).enableRLS();
+}, (table) => [
+  index("videos_author_profile_idx").on(table.authorProfileId),
+  check("videos_youtube_id_format", sql`${table.youtubeId} IS NULL OR ${table.youtubeId} ~ '^[A-Za-z0-9_-]{11}$'`),
+]).enableRLS();
 
 export const botSettings = pgTable("bot_settings", {
   id: text("id")
@@ -601,6 +614,10 @@ export const newsCommentsRelations = relations(newsComments, ({ one }) => ({
 }));
 
 export const videosRelations = relations(videos, ({ one }) => ({
+  lecturer: one(authorProfiles, {
+    fields: [videos.authorProfileId],
+    references: [authorProfiles.id],
+  }),
   author: one(users, {
     fields: [videos.authorId],
     references: [users.id],
@@ -724,6 +741,7 @@ export const telegramBroadcasts = pgTable(
   "telegram_broadcasts",
   {
     id: uuid("id").defaultRandom().primaryKey(),
+    videoId: uuid("video_id").unique("telegram_broadcasts_video_id_key"),
     requestKey: uuid("request_key").notNull().unique(),
     createdBy: text("created_by")
       .references(() => users.id, { onDelete: "restrict" })

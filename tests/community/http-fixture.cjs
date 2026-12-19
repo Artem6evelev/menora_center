@@ -20,6 +20,8 @@ const mod={exports:{}};vm.runInNewContext(moduleSource,{module:mod,exports:mod.e
  ('fixture-none-father','none@example.invalid','Synthetic','Father','+972501234567','1990-01-01','Synthetic city','single',true,true,'male','none',2,'2026-10-20T00:00:00Z','client','[]'),
  ('fixture-giyur','giyur@example.invalid','Synthetic','Giyur','+972501234567','1990-01-01','Synthetic city','single',true,true,'female','giyur',2,'2026-10-20T00:00:00Z','client','[]'),
  ('fixture-legacy','legacy@example.invalid','Synthetic','Legacy','+972501234567','1990-01-01','Synthetic city','single',true,true,null,null,null,null,'client','[]'),
+ ('fixture-questionnaire','questionnaire@example.invalid','Synthetic','Legacy','+972501234567','1990-01-01','Synthetic city','single',true,true,null,null,null,null,'client','[]'),
+ ('fixture-editor','editor@example.invalid','Synthetic','Legacy','+972501234567','1990-01-01','Synthetic city','single',true,true,null,null,null,null,'superadmin','[]'),
  ('fixture-admin','admin@example.invalid','Synthetic','Admin','+972501234567','1990-01-01','Synthetic city','single',true,true,'male','none',2,'2026-10-20T00:00:00Z','admin','[]');`);
  statements.push(`INSERT INTO users(id,email,first_name,last_name,phone,date_of_birth,city,marital_status,agreed_to_privacy,is_profile_complete,gender,affiliation,filter_version,filter_completed_at,giyur_stage,children_data) VALUES
  ('fixture-advanced','advanced@example.invalid','Synthetic','Advanced','+972501234567','1990-01-01','Synthetic city','single',true,true,'female','giyur',2,'2026-10-20T00:00:00Z','advanced','[{"id":"advanced-old","name":"Advanced existing child","dateOfBirth":"2020-01-01"}]'),

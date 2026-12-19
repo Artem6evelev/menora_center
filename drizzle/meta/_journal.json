@@ -120,6 +120,20 @@
       "when": 1794160854000,
       "tag": "20261108180054_telegram_broadcast_images",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797532151000,
+      "tag": "20261217182911_video_publication_consent",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797539400000,
+      "tag": "20261217203000_independent_lecturers",
+      "breakpoints": true
     }
   ]
 }

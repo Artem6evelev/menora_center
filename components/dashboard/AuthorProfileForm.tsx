@@ -16,8 +16,9 @@ import {
 export default function AuthorProfileForm({
   initialData,
 }: {
-  initialData: any;
+  initialData: typeof import("@/lib/db/schema").authorProfiles.$inferSelect;
 }) {
+  const [message, setMessage] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [formData, setFormData] = useState({
     shortBio: initialData.shortBio || "",
@@ -27,7 +28,6 @@ export default function AuthorProfileForm({
     instagramUrl: initialData.instagramUrl || "",
     youtubeUrl: initialData.youtubeUrl || "",
     telegramUrl: initialData.telegramUrl || "",
-    slug: initialData.slug,
   });
 
   const handleChange = (
@@ -40,28 +40,33 @@ export default function AuthorProfileForm({
     e.preventDefault();
     setIsLoading(true);
 
-    const res = await updateAuthorProfile(formData);
-    if (res.success) {
-      alert("Профиль успешно обновлен!");
-    } else {
-      alert("Ошибка при сохранении");
+    setMessage("");
+    try {
+      const res = await updateAuthorProfile(formData);
+      setMessage(
+        res.success ? "Профиль сохранён" : res.error || "Проверьте ссылки",
+      );
+    } catch {
+      setMessage("Не удалось сохранить профиль. Попробуйте ещё раз.");
+    } finally {
+      setIsLoading(false);
     }
-
-    setIsLoading(false);
   };
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
       {/* Биография */}
-      <div className="bg-white dark:bg-neutral-900 p-8 rounded-3xl border border-neutral-200/60 dark:border-neutral-800 shadow-sm">
+      <div className="bg-white dark:bg-neutral-900 p-4 sm:p-8 rounded-3xl border border-neutral-200/60 dark:border-neutral-800 shadow-sm">
         <h2 className="text-xl font-bold mb-4">Короткая Биография</h2>
         <textarea
           name="shortBio"
+          aria-label="Короткая биография"
+          maxLength={5000}
           value={formData.shortBio}
           onChange={handleChange}
           rows={4}
           placeholder="Например: Раввин общины, автор 5 книг по хасидуту..."
-          className="w-full bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-xl p-4 text-sm focus:ring-2 focus:ring-[#FFB800] outline-none"
+          className="w-full min-w-0 bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-xl p-4 text-sm focus:ring-2 focus:ring-[#FFB800] outline-none"
         />
         <p className="text-xs text-neutral-400 mt-2">
           Отображается под вашим именем.
@@ -69,7 +74,7 @@ export default function AuthorProfileForm({
       </div>
 
       {/* Цдака */}
-      <div className="bg-white dark:bg-neutral-900 p-8 rounded-3xl border border-neutral-200/60 dark:border-neutral-800 shadow-sm">
+      <div className="bg-white dark:bg-neutral-900 p-4 sm:p-8 rounded-3xl border border-neutral-200/60 dark:border-neutral-800 shadow-sm">
         <div className="flex items-center gap-3 mb-4">
           <Heart className="text-red-500" />
           <h2 className="text-xl font-bold">Ссылка для сбора Цдаки</h2>
@@ -77,10 +82,12 @@ export default function AuthorProfileForm({
         <input
           type="url"
           name="donationLink"
+          aria-label="Поддержка"
+          maxLength={2048}
           value={formData.donationLink}
           onChange={handleChange}
           placeholder="https://..."
-          className="w-full bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-xl p-4 text-sm focus:ring-2 focus:ring-[#FFB800] outline-none"
+          className="w-full min-w-0 bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-xl p-4 text-sm focus:ring-2 focus:ring-[#FFB800] outline-none"
         />
         <p className="text-xs text-neutral-400 mt-2">
           Привяжите кнопку «Помочь уроку» к вашей кампании сбора.
@@ -88,7 +95,7 @@ export default function AuthorProfileForm({
       </div>
 
       {/* Социальные сети */}
-      <div className="bg-white dark:bg-neutral-900 p-8 rounded-3xl border border-neutral-200/60 dark:border-neutral-800 shadow-sm space-y-4">
+      <div className="bg-white dark:bg-neutral-900 p-4 sm:p-8 rounded-3xl border border-neutral-200/60 dark:border-neutral-800 shadow-sm space-y-4">
         <h2 className="text-xl font-bold mb-4">Социальные сети</h2>
 
         <div className="flex items-center gap-4">
@@ -96,10 +103,12 @@ export default function AuthorProfileForm({
           <input
             type="url"
             name="youtubeUrl"
+            aria-label="YouTube"
+            maxLength={2048}
             value={formData.youtubeUrl}
             onChange={handleChange}
             placeholder="YouTube URL"
-            className="flex-1 bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-xl p-3 text-sm outline-none"
+            className="flex-1 min-w-0 bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-xl p-3 text-sm outline-none"
           />
         </div>
 
@@ -108,10 +117,12 @@ export default function AuthorProfileForm({
           <input
             type="url"
             name="telegramUrl"
+            aria-label="Telegram"
+            maxLength={2048}
             value={formData.telegramUrl}
             onChange={handleChange}
             placeholder="Telegram URL"
-            className="flex-1 bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-xl p-3 text-sm outline-none"
+            className="flex-1 min-w-0 bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-xl p-3 text-sm outline-none"
           />
         </div>
 
@@ -120,10 +131,12 @@ export default function AuthorProfileForm({
           <input
             type="url"
             name="instagramUrl"
+            aria-label="Instagram"
+            maxLength={2048}
             value={formData.instagramUrl}
             onChange={handleChange}
             placeholder="Instagram URL"
-            className="flex-1 bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-xl p-3 text-sm outline-none"
+            className="flex-1 min-w-0 bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-xl p-3 text-sm outline-none"
           />
         </div>
 
@@ -132,10 +145,12 @@ export default function AuthorProfileForm({
           <input
             type="url"
             name="facebookUrl"
+            aria-label="Facebook"
+            maxLength={2048}
             value={formData.facebookUrl}
             onChange={handleChange}
             placeholder="Facebook URL"
-            className="flex-1 bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-xl p-3 text-sm outline-none"
+            className="flex-1 min-w-0 bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-xl p-3 text-sm outline-none"
           />
         </div>
 
@@ -144,14 +159,17 @@ export default function AuthorProfileForm({
           <input
             type="url"
             name="websiteUrl"
+            aria-label="Сайт"
+            maxLength={2048}
             value={formData.websiteUrl}
             onChange={handleChange}
             placeholder="Личный сайт URL"
-            className="flex-1 bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-xl p-3 text-sm outline-none"
+            className="flex-1 min-w-0 bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-xl p-3 text-sm outline-none"
           />
         </div>
       </div>
 
+      {message && <p role="status">{message}</p>}
       <button
         type="submit"
         disabled={isLoading}

@@ -1,5 +1,7 @@
 /** One policy for UI and server. Pending items are owner decisions, never automatic grants. */
 export const AFFILIATIONS = ["maternal", "giyur", "none"] as const;
+export const affiliationMessage =
+  "Пожалуйста, выберите один из вариантов ответа. Это поможет нам подобрать подходящие для вас программы.";
 export type Affiliation = (typeof AFFILIATIONS)[number];
 export type Gender = "male" | "female";
 export const AFFILIATION_LABELS: Record<Affiliation, string> = {
@@ -26,6 +28,9 @@ export const validAttemptId = (value: unknown): value is string => typeof value 
 export function isStaff(profile: CommunityProfile | null | undefined) {
   return !profile?.identityDisabledAt && (profile?.role === "admin" || profile?.role === "superadmin");
 }
+export function registrationStopped(profile?: Pick<CommunityProfile, "affiliation"> | null) {
+  return profile?.affiliation === "none";
+}
 export function hasFilterProfile(profile: CommunityProfile | null | undefined) {
   return !!profile && !profile.identityDisabledAt && profile.filterVersion === FILTER_VERSION && !!profile.filterCompletedAt &&
     AFFILIATIONS.includes(profile.affiliation as Affiliation) &&
@@ -47,8 +52,8 @@ export function communityAccess(profile: CommunityProfile | null | undefined) {
 export function safeReturnTo(value: unknown, fallback = "/dashboard") {
   if (typeof value !== "string" || value.length > 500 || [...value].some(char => char.charCodeAt(0) <= 32 || char === "\\")) return fallback;
   // Only known application destinations; never protocol-relative or nested OAuth callbacks.
-  if (/^\/events\/[A-Za-z0-9_-]+$/.test(value) ||
-      ["/events", "/dashboard", "/dashboard/events", "/dashboard/kids", "/dashboard/my-events"].includes(value)) return value;
+  if (/^\/events\/[A-Za-z0-9_-]{1,150}$/.test(value) ||
+      ["/events", "/dashboard", "/dashboard/events", "/dashboard/kids", "/dashboard/family", "/dashboard/my-events", "/dashboard/my-services", "/dashboard/chat", "/dashboard/author-profile"].includes(value)) return value;
   return fallback;
 }
 export function registrationUrl(returnTo: unknown = "/dashboard") {
@@ -56,6 +61,5 @@ export function registrationUrl(returnTo: unknown = "/dashboard") {
 }
 export function eventReturnTo(value: unknown) {
   const safe = safeReturnTo(value, "/dashboard/events");
-  if (safe === "/dashboard/kids") return safe;
-  return /^\/events\/[A-Za-z0-9_-]+$/.test(safe) ? safe : "/dashboard/events";
+  return safe === "/events" ? "/dashboard/events" : safe;
 }

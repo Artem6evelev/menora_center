@@ -1,6 +1,7 @@
 // components/authors/ContentTabs.tsx
 "use client";
 
+import NextImage from "next/image";
 import { useEffect, useMemo } from "react";
 import { useAuthorStore } from "@/store/useAuthorStore";
 import { AnimatePresence, motion } from "framer-motion";
@@ -97,7 +98,7 @@ export default function ContentTabs({
                 >
                   {article.imageUrl && (
                     <div className="aspect-video w-full relative overflow-hidden bg-neutral-100">
-                      <img
+                      <NextImage unoptimized width={960} height={540}
                         src={article.imageUrl}
                         alt={article.title}
                         className="object-cover w-full h-full"
@@ -136,7 +137,7 @@ export default function ContentTabs({
                 >
                   <div className="relative aspect-video overflow-hidden bg-neutral-200 dark:bg-neutral-800">
                     {thumbnailUrl ? (
-                      <img
+                      <NextImage unoptimized width={960} height={540}
                         src={thumbnailUrl}
                         alt={video.title}
                         className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"

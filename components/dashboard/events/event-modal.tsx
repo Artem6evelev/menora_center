@@ -1,5 +1,6 @@
 "use client";
 
+import NextImage from "next/image";
 import { useState, useEffect, useRef } from "react";
 import {
   X,
@@ -171,7 +172,7 @@ export default function EventModal({ isOpen, onClose, editData }: any) {
         const uploadedUrl = await uploadEventImage(imageFile);
         if (uploadedUrl) finalImageUrl = uploadedUrl;
       } catch (error) {
-        alert("Не удалось загрузить картинку.");
+        alert("Не удалось загрузить картинку. Выберите JPEG, PNG или WebP до 4 МБ.");
         setIsSubmitting(false);
         return;
       }
@@ -263,7 +264,7 @@ export default function EventModal({ isOpen, onClose, editData }: any) {
             >
               {imagePreview ? (
                 <>
-                  <img
+                  <NextImage unoptimized width={960} height={540}
                     src={imagePreview}
                     alt="Preview"
                     className="w-full h-full object-cover"
@@ -292,7 +293,7 @@ export default function EventModal({ isOpen, onClose, editData }: any) {
                 type="file"
                 ref={fileInputRef}
                 onChange={handleImageChange}
-                accept="image/*"
+                accept="image/jpeg,image/png,image/webp"
                 className="hidden"
               />
             </div>

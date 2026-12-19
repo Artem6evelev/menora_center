@@ -1,10 +1,10 @@
 /* Real Next optimizer against generated local media, no production image bytes. */
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),sharp=require('sharp');
-const{chromium}=require('/tmp/menora-browser-runtime/node_modules/playwright'),{installSdk}=require('./miniapp-ui-sdk.cjs');
+const{chromium}=require('playwright'),{installSdk}=require('./miniapp-ui-sdk.cjs');
 const base='http://127.0.0.1:3342',out=process.env.COMMUNITY_TEST_OUTPUT||'/tmp/menora-performance-evidence/images';const checks=[],measurements=[];
 const asset='/test-performance-poster.jpg';let browser;
 (async()=>{fs.mkdirSync(out,{recursive:true});let rects='';for(let i=0;i<4000;i++){const x=(i*71)%1800,y=(i*97)%2700;rects+=`<rect x="${x}" y="${y}" width="65" height="49" fill="hsl(${i%360},65%,55%)"/>`;}
- const jpeg=await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="2700"><rect width="100%" height="100%" fill="#eadcba"/>${rects}</svg>`)).jpeg({quality:95}).toBuffer();fs.writeFileSync('/tmp/menora-miniapp-ui/public'+asset,jpeg);
+ const jpeg=await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="2700"><rect width="100%" height="100%" fill="#eadcba"/>${rects}</svg>`)).jpeg({quality:95}).toBuffer();fs.writeFileSync(require('node:path').join(process.env.MINIAPP_UI_FIXTURE || '/tmp/menora-miniapp-ui','public')+asset,jpeg);
  browser=await chromium.launch({headless:true});
  for(const width of[320,390]){const c=await browser.newContext({viewport:{width,height:844},deviceScaleFactor:1,reducedMotion:'reduce'});try{const id=789650+(width===320?0:1);await installSdk(c,{id,start:''});await c.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());await c.request.post(base+'/api/test-miniapp-state',{data:{id,kind:'home'}});
  await c.route('**/api/telegram/miniapp/start',async r=>{const response=await r.fetch(),data=await response.json();for(const event of data.homeEvents)event.imageUrl=asset;await r.fulfill({response,json:data});});

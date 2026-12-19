@@ -1,3 +1,4 @@
+import { linkedNewsAuthors } from "@/lib/public-authors";
 import { requireDashboardFilter } from "@/lib/community/server";
 import { auth } from "@clerk/nextjs/server";
 import { db } from "@/lib/db";
@@ -35,16 +36,7 @@ export default async function DashboardNewsPage() {
   });
 
   // Получаем список всех авторов для админов (по наличию профиля)
-  const fetchedProfiles = await db.query.authorProfiles.findMany({
-    with: { user: true },
-  });
-
-  const authorsList = fetchedProfiles.map((profile) => ({
-    id: profile.userId,
-    name:
-      `${profile.user?.firstName || ""} ${profile.user?.lastName || ""}`.trim() ||
-      "Без имени",
-  }));
+  const authorsList = await linkedNewsAuthors();
 
   return (
     <AdminNewsClient

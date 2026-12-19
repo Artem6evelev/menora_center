@@ -1,12 +1,6 @@
-import { dashboardRegistrationUrl } from "@/lib/community/server";
-import { auth } from "@clerk/nextjs/server";
-import { redirect } from "next/navigation";
-import { db } from "@/lib/db";
-import { users } from "@/lib/db/schema";
-import { eq } from "drizzle-orm";
+import { requireDashboardFilter } from "@/lib/community/server";
 import Sidebar from "@/components/dashboard/sidebar";
 import NotificationBell from "@/components/dashboard/notification-bell";
-import { hasFilterProfile, isStaff } from "@/lib/community/policy";
 import PrivateSession from "@/components/community/private-session";
 
 export default async function DashboardLayout({
@@ -14,19 +8,7 @@ export default async function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const { userId } = await auth();
-  if (!userId) redirect("/sign-in");
-
-  const [user] = await db.select().from(users).where(eq(users.id, userId));
-  const userRole = user?.role || "client";
-
-  // 🛑 БЛОКИРАТОР ДЛЯ НОВЫХ ПОЛЬЗОВАТЕЛЕЙ (ОНБОРДИНГ)
-  if (!user || user.identityDisabledAt || (isStaff(user) && !hasFilterProfile(user)) || (!user.isProfileComplete && !(hasFilterProfile(user) && user.affiliation === "none"))) {
-    redirect(await dashboardRegistrationUrl());
-  }
-
-
-  // 🟢 ОБЫЧНЫЙ ВЫВОД ДЛЯ АВТОРИЗОВАННЫХ ПОЛЬЗОВАТЕЛЕЙ
+  const {id:userId, role:userRole}=await requireDashboardFilter();
   return (
     <PrivateSession key={userId} expectedUserId={userId}><div className="min-h-screen bg-neutral-50 dark:bg-neutral-950 flex font-sans">
       <Sidebar userRole={userRole} />

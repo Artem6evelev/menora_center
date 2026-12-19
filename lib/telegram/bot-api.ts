@@ -8,6 +8,7 @@ export class TelegramApiError extends Error {
       | "temporary"
       | "unknown",
     public retryAfter = 0,
+    public badRequest = false,
   ) {
     super(kind);
   }
@@ -37,9 +38,13 @@ export async function telegramApi(
   } catch {
     throw new TelegramApiError("unknown");
   }
-  if (data?.ok === true) return data.result;
-  if (data?.ok !== false) throw new TelegramApiError("unknown");
-  const code = Number(data.error_code || response.status);
+  if (data?.ok === true && response.ok && data.result != null) return data.result;
+  // An opaque gateway response or a contradictory payload is not evidence
+  // of non-delivery. Only a structured Telegram rejection permits retries.
+  const code = data?.error_code;
+  if (data?.ok !== false || !Number.isInteger(code) || code < 400 || code > 599 ||
+      (!response.ok && response.status !== code))
+    throw new TelegramApiError("unknown");
   if (code === 429)
     throw new TelegramApiError(
       "rate_limit",
@@ -47,5 +52,5 @@ export async function telegramApi(
     );
   if (code === 403) throw new TelegramApiError("blocked");
   if (code >= 500) throw new TelegramApiError("temporary");
-  throw new TelegramApiError("permanent");
+  throw new TelegramApiError("permanent",0,code === 400);
 }

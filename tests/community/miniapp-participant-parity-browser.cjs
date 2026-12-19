@@ -1,9 +1,8 @@
 /* Real local UI/API/SQL; synthetic SDK/identity, no real payment navigation. */
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
-const { chromium } = require('/tmp/menora-browser-runtime/node_modules/playwright');
+const { chromium } = require('playwright');
 const { installSdk, signedInitData, openEventRegistration } = require('./miniapp-ui-sdk.cjs');
-const base = process.env.MINIAPP_BROWSER_BASE || 'http://127.0.0.1:3342';
-const out = process.env.COMMUNITY_TEST_OUTPUT || '/tmp/menora-participant-parity-evidence';
+const { base, out, clarifyStage } = require('./miniapp-questionnaire.cjs');
 const checks = [], errors = []; let browser, subject = 789000;
 async function test(name, run) { await run(); checks.push({ name, status: 'PASS' }); console.log('PASS ' + name); }
 async function setup({ width = 390, kind = 'home', event = 'fixture-paid', family = true } = {}) {
@@ -14,17 +13,21 @@ async function setup({ width = 390, kind = 'home', event = 'fixture-paid', famil
   assert.equal((await context.request.post(base + '/api/telegram/miniapp/bootstrap', { headers: { origin: base }, data: { initData: signedInitData(id, 'he') } })).status(), 200);
   if (family) {
     const snapshot = await (await context.request.get(base + '/api/telegram/miniapp/profile')).json();
-    const { affiliation, gender, ...profile } = snapshot.profile;
+    const { affiliation, gender, giyurStage, ...profile } = snapshot.profile;
     const response = await context.request.post(base + '/api/telegram/miniapp/profile', { headers: { origin: base }, data: {
       ...profile, maritalStatus: 'married', spouseName: 'Synthetic spouse', hasChildren: true,
       childrenData: [...profile.childrenData, { name: 'Second synthetic child', dateOfBirth: '2021-01-01', gender: 'male' }], profileVersion: snapshot.profileVersion,
     } });
-    assert.equal(response.status(), 200, await response.text());
+    assert.equal(response.status(), 200);
   }
   const page = await context.newPage(); page.setDefaultTimeout(45000);
   page.on('pageerror', error => errors.push(error.message));
   const requests = [];
   page.on('request', request => { if (request.url().includes('/api/telegram/miniapp/')) requests.push({ url: new URL(request.url()).pathname, method: request.method(), body: request.postDataJSON() }); });
+  if (kind === 'giyur-unknown') {
+    await page.goto(base + '/miniapp');
+    await clarifyStage(page);
+  }
   await page.goto(base + '/miniapp?event=' + event);
   await page.locator('[data-event-detail=' + event + ']').waitFor();
   assert.equal(requests.filter(r => r.body?.action === 'quote').length, 0);
@@ -53,7 +56,11 @@ async function paymentState(context, id) {
     const { context, page, id } = await setup({ width });
     try {
       const self = page.getByRole('checkbox', { name: 'Synthetic (Вы)', exact: true });
-      assert.equal(await self.isChecked(), true); assert.equal(await self.isDisabled(), true);
+      assert.equal(await self.isChecked(), true); assert.equal(await self.isDisabled(), false);
+      await self.uncheck();
+      await page.locator('[data-registration-payment] [role=alert]').filter({hasText:'Выберите хотя бы одного участника'}).waitFor();
+      assert.equal(await total(page).count(), 0);
+      await self.check();
       assert.equal(await page.getByRole('checkbox', { name: /Супруг\/а/ }).count(), 1);
       assert.equal(await page.locator('#miniapp-participants input[type=checkbox]').count(), 4);
       assert.equal(await minus(page).isDisabled(), true);
